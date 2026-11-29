@@ -1,0 +1,84 @@
+{
+  "checkedAt": "2026-11-25",
+  "sources": [
+    {
+      "id": "apple-wallet-tap",
+      "name": "Apple Wallet tap automation",
+      "providers": ["dbs", "posb"],
+      "automatic": true,
+      "capabilities": { "apple_pay_tap": "documented" },
+      "limitations": "Only a tapped Wallet card is documented. Trigger fields, currency and locked-phone delivery remain unverified on the actual iOS 26 devices.",
+      "urls": [
+        "https://support.apple.com/en-qa/guide/shortcuts/apd65c67538a/9.0/ios/26",
+        "https://support.apple.com/guide/shortcuts/add-automations-apdfbdbd7123/ios"
+      ]
+    },
+    {
+      "id": "dbs-posb-email",
+      "name": "DBS/POSB transaction email alerts",
+      "providers": ["dbs", "posb"],
+      "automatic": true,
+      "capabilities": {
+        "physical_card": "documented",
+        "nets": "documented",
+        "online_card": "documented",
+        "paynow_out": "documented",
+        "paynow_in": "documented",
+        "transfer_out": "documented",
+        "transfer_in": "unverified",
+        "recurring_card": "excluded",
+        "giro": "unverified",
+        "refund": "unverified",
+        "reversal": "unverified"
+      },
+      "limitations": "Recurring transactions are explicitly excluded. Card alerts default to S$500; funds-transfer alerts default to S$100. Minimum thresholds vary by type. Complete incoming-transfer, GIRO, refund and reversal coverage and end-to-end latency are unverified.",
+      "urls": [
+        "https://www.dbs.com.sg/personal/support/bank-ibanking-notification-alerts.html",
+        "https://www.dbs.com.sg/personal/digital-banking/dbs-push-notifications",
+        "https://www.dbs.com.sg/personal/digital-banking/paynow"
+      ]
+    },
+    {
+      "id": "paylah-email",
+      "name": "PayLah outgoing email alerts",
+      "providers": ["dbs", "posb"],
+      "automatic": true,
+      "capabilities": { "paylah_out": "documented", "paylah_in": "unverified" },
+      "limitations": "Set the outgoing-payment threshold to S$0. Incoming alerts, payload completeness and two-minute delivery remain unverified.",
+      "urls": [
+        "https://www.dbs.com.sg/personal/support/bank-ssb-paylah-manage-notifications.html"
+      ]
+    },
+    {
+      "id": "sc-email",
+      "name": "Standard Chartered email alerts (future)",
+      "providers": ["standard_chartered"],
+      "automatic": true,
+      "capabilities": {},
+      "limitations": "Email and/or push is documented, but a complete email-only feed and latency have not been verified. Outside the DBS/POSB launch scope.",
+      "urls": [
+        "https://www.sc.com/sg/important-information/stay-ahead-of-important-alerts-via-email-and-push-notifications/"
+      ]
+    },
+    {
+      "id": "youtrip-daily-email",
+      "name": "YouTrip daily online-payment and ATM email (future)",
+      "providers": ["youtrip"],
+      "automatic": true,
+      "capabilities": { "online_card": "delayed" },
+      "limitations": "Daily summary at 4 AM Singapore time fails the 120-second target. It is not a complete feed of all YouTrip activity.",
+      "urls": [
+        "https://www.you.co/sg/blog/youtrip-new-feature-online-payment-atm-alert/"
+      ]
+    },
+    {
+      "id": "revolut-personal-api",
+      "name": "Revolut personal API (unavailable)",
+      "providers": ["revolut"],
+      "automatic": false,
+      "capabilities": {},
+      "limitations": "Revolut states there is no public API for personal accounts. Business APIs do not establish personal-account access.",
+      "urls": ["https://www.revolut.com/en-SG/business/business-api/"]
+    }
+  ]
+}

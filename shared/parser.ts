@@ -1,0 +1,322 @@
+import type { Transaction } from "./model";
+import { toMinor } from "./money";
+
+export type Parsed = Omit<
+  Transaction,
+  "id" | "ownerId" | "instrumentId" | "receivedAt" | "possibleDuplicate"
+> & { last4: string | null };
+export type ParseResult =
+  | { outcome: "parsed"; transaction: Parsed; message: string }
+  | { outcome: "review" | "excluded"; route?: string; message: string };
+export interface EmailInput {
+  subject: string;
+  body: string;
+  provider: "dbs" | "posb";
+  receivedAt: string;
+}
+const timestampPattern =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
+export function validTimestamp(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    !timestampPattern.test(value) ||
+    !Number.isFinite(Date.parse(value))
+  )
+    return false;
+  // Date.parse normalises some impossible dates (e.g. 30 February).
+  return (
+    new Date(`${value.slice(0, 10)}T00:00:00Z`).toISOString().slice(0, 10) ===
+    value.slice(0, 10)
+  );
+}
+function text(input: string): string {
+  return input
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+    .replace(/<(?:br|\/p|\/div|\/tr)[^>]*>/gi, "\n")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/\r/g, "")
+    .trim();
+}
+export function redactEvidence(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/\b(?:\d[ -]?){11,18}\d\b/g, "[redacted-number]")
+    .replace(/\b\d{6,19}\b/g, "[redacted-number]")
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted-email]")
+    .replace(/https?:\/\/[^\s"<>]+/g, "[redacted-link]");
+}
+export function isSecurityEmail(subject: string, body: string): boolean {
+  const words =
+    /\b(?:one[- ]time password|OTP|verification code|security code|login code)\b/i;
+  return (
+    words.test(subject) ||
+    /(?:^|\n)\s*(?:your\s+)?(?:one[- ]time password|OTP|verification code|security code|login code)\s*(?:is\b|:|=)/i.test(
+      body,
+    ) ||
+    /\b(?:OTP|one[- ]time password|verification code|login code)\b.{0,20}\b\d{4,8}\b/i.test(
+      body,
+    )
+  );
+}
+
+/** Conservative candidate grammar. Synthetic tests do not verify a bank format. */
+export function parseEmail(input: EmailInput): ParseResult {
+  const body = text(input.body);
+  const all = `${input.subject}\n${body}`;
+  if (isSecurityEmail(input.subject, body))
+    return {
+      outcome: "excluded",
+      message: "Security email ignored; content is not retained.",
+    };
+  const eventText = body.split(
+    /if you|if this|please contact|for your security|security tip|important:/i,
+  )[0];
+  if (
+    /\b(?:recurring|subscription|GIRO|standing instruction)\b/i.test(
+      input.subject,
+    ) ||
+    /\b(?:recurring (?:card )?(?:charge|payment|transaction)|GIRO (?:deduction|payment)|standing instruction)\b/i.test(
+      eventText,
+    )
+  )
+    return {
+      outcome: "excluded",
+      route: "giro",
+      message: "Recurring charges and GIRO are outside this MVP.",
+    };
+  const refundAlert =
+    /\b(?:refund(?:ed)?|chargeback)\b/i.test(input.subject) ||
+    /\b(?:a refund of|has been refunded|you (?:have been|were) refunded)\b/i.test(
+      eventText,
+    );
+  const applePayRefund =
+    refundAlert && /\bApple Pay\b/i.test(input.subject + "\n" + eventText);
+  if (refundAlert && !applePayRefund)
+    return {
+      outcome: "excluded",
+      route: "refund",
+      message: "Non-Apple-Pay card refund emails are outside this MVP.",
+    };
+  if (
+    /\b(?:reversal|reversed)\b/i.test(
+      input.subject + "\n" + body.split(/if you|if this|please contact/i)[0],
+    )
+  )
+    return {
+      outcome: "review",
+      route: "reversal",
+      message:
+        "Reversal linking needs a real alert example; no second expense was created.",
+    };
+  if (
+    /\b(?:declined|unsuccessful|failed|pending approval|scheduled|will be (?:sent|transferred))\b/i.test(
+      all,
+    )
+  )
+    return {
+      outcome: "review",
+      message: "This is not an unambiguous completed payment alert.",
+    };
+  const main = body.split(
+    /if you (?:did not|have not)|if this (?:was|is) not|please do not reply|available balance|remaining balance/i,
+  )[0];
+  const amounts = [
+    ...main.matchAll(
+      /\b(SGD|USD|EUR|GBP|MYR|JPY|THB|AUD|HKD|TWD|KRW|CHF|CNY|IDR|INR|CAD|NZD|BHD|KWD)\s*([\d,]+(?:\.\d+)?)\b|\b(S\$)\s*([\d,]+(?:\.\d+)?)/g,
+    ),
+  ].map((m) => ({ currency: m[1] || "SGD", amount: m[2] || m[4] }));
+  const unique = [
+    ...new Map(
+      amounts.map((v) => [`${v.currency}/${v.amount.replaceAll(",", "")}`, v]),
+    ).values(),
+  ];
+  if (unique.length !== 1)
+    return {
+      outcome: "review",
+      message: unique.length
+        ? "Multiple amounts or currencies; parser will not guess."
+        : "No single explicit amount and currency found.",
+    };
+  const incoming =
+    /(?:you (?:have )?(?:received|were credited)|(?:amount|funds|payment|transfer).{0,35}(?:received|credited)|(?:received|credited)\s+(?:SGD|USD|S\$)|credited to your)/i.test(
+      main + "\n" + input.subject,
+    );
+  const outgoing =
+    /(?:you (?:have )?(?:sent|paid|transferred)|(?:amount|funds|payment|transfer).{0,35}(?:sent|debited)|debited from your|(?:purchase|transaction) (?:of|for)|card.{0,30}(?:used|charged)|payment (?:of|to))/i.test(
+      main + "\n" + input.subject,
+    );
+  if (incoming === outgoing)
+    return {
+      outcome: "review",
+      message: "Payment direction is missing or ambiguous.",
+    };
+  const direction = incoming ? "in" : "out";
+  const suffix = incoming ? "in" : "out";
+  let route: string;
+  let flow: Parsed["flow"];
+  if (applePayRefund && incoming) {
+    route = "apple_pay_refund";
+    flow = "refund";
+  } else if (applePayRefund) {
+    return {
+      outcome: "review",
+      route: "apple_pay_refund",
+      message:
+        "Apple Pay refund direction is not an unambiguous incoming credit.",
+    };
+  } else if (/paynow/i.test(all)) {
+    route = `paynow_${suffix}`;
+    flow = incoming ? "transfer" : "expense";
+  } else if (/paylah/i.test(all)) {
+    route = `paylah_${suffix}`;
+    flow = incoming ? "transfer" : "expense";
+  } else if (
+    /\b(?:transfer|FAST|credited|debited)\b/i.test(main + input.subject)
+  ) {
+    route = `transfer_${suffix}`;
+    flow = "transfer";
+  } else if (outgoing && /\b(?:card|purchase|NETS|merchant)\b/i.test(all)) {
+    route = /online|e-commerce/i.test(all) ? "online_card" : "physical_card";
+    flow = "expense";
+  } else
+    return {
+      outcome: "review",
+      message: "Unsupported alert type; a redacted real example is needed.",
+    };
+  const merchantMatch =
+    main.match(
+      /(?:^|\n)\s*(?:merchant|recipient|sender|payee|counterparty)\s*:\s*([^\n]+)/i,
+    ) ??
+    main.match(
+      /\b(?:to|from|at)\s+([^\n]+?)(?=\s+(?:on\s+\d|using\b|via\b|with\b|for\s+(?:SGD|USD|S\$))|[.\n]|$)/i,
+    );
+  const merchant = merchantMatch?.[1].trim().replace(/\s+/g, " ").slice(0, 120);
+  if (!merchant || /^(?:your |a\/c|account|card)/i.test(merchant))
+    return {
+      outcome: "review",
+      message: "A usable merchant or counterparty was not found.",
+    };
+  const paymentTime = main.match(
+    /(?:transaction (?:date|time)|payment time|date\/time)\s*:\s*(\S+)/i,
+  )?.[1];
+  if (paymentTime && !validTimestamp(paymentTime))
+    return {
+      outcome: "review",
+      message:
+        "Transaction timestamp format is unknown; add a parser for the real sample.",
+    };
+  const last4 =
+    main.match(
+      /(?:ending(?: in)?|last 4 digits|[x*]{2,})\s*[: ]?\s*(\d{4})\b/i,
+    )?.[1] ?? null;
+  try {
+    return {
+      outcome: "parsed",
+      message:
+        "Candidate parser matched; real-email verification is still required.",
+      transaction: {
+        source: "bank_email",
+        provider: input.provider,
+        merchant,
+        amountMinor: toMinor(unique[0].amount, unique[0].currency),
+        currency: unique[0].currency,
+        direction,
+        flow,
+        route,
+        channel: applePayRefund
+          ? "apple_pay"
+          : /\bNETS\b/.test(all)
+            ? "nets"
+            : route.startsWith("paynow")
+              ? "paynow"
+              : route.startsWith("paylah")
+                ? "paylah"
+                : "unknown",
+        category: "Uncategorised",
+        note: "",
+        occurredAt: paymentTime
+          ? new Date(paymentTime).toISOString()
+          : new Date(input.receivedAt).toISOString(),
+        timeBasis: paymentTime ? "payment" : "email",
+        reference:
+          main.match(
+            /(?:reference|transaction ref(?:erence)?)\s*[:#]\s*([A-Z0-9-]{4,80})/i,
+          )?.[1] ?? null,
+        excluded: false,
+        last4,
+      },
+    };
+  } catch {
+    return {
+      outcome: "review",
+      message: "Invalid amount, currency or timestamp; no transaction created.",
+    };
+  }
+}
+
+export function parseApplePay(
+  input: Record<string, unknown>,
+  provider: string,
+  receivedAt: string,
+): ParseResult {
+  if (
+    typeof input.merchant !== "string" ||
+    !input.merchant.trim() ||
+    input.merchant.length > 120
+  )
+    return {
+      outcome: "review",
+      message: "Wallet merchant is missing or too long.",
+    };
+  if (!validTimestamp(input.occurredAt))
+    return {
+      outcome: "review",
+      message:
+        "Wallet event needs a payment timestamp with an explicit timezone.",
+    };
+  if (Date.parse(input.occurredAt) > Date.parse(receivedAt) + 300_000)
+    return {
+      outcome: "review",
+      message: "Wallet timestamp is in the future; check device clock.",
+    };
+  if (typeof input.currency !== "string" || !/^[A-Z]{3}$/.test(input.currency))
+    return {
+      outcome: "review",
+      message: "Wallet currency must be explicit; SGD is not assumed.",
+    };
+  if (
+    input.kind !== undefined &&
+    !["purchase", "refund"].includes(String(input.kind))
+  )
+    return { outcome: "review", message: "Unknown Wallet transaction kind." };
+  try {
+    const refund = input.kind === "refund";
+    return {
+      outcome: "parsed",
+      message:
+        "Wallet event received; iOS 26 device verification is still required.",
+      transaction: {
+        source: "apple_pay",
+        provider,
+        merchant: input.merchant.trim(),
+        amountMinor: toMinor(input.amount, input.currency),
+        currency: input.currency,
+        direction: refund ? "in" : "out",
+        flow: refund ? "refund" : "expense",
+        route: refund ? "apple_pay_refund" : "apple_pay_tap",
+        channel: "apple_pay",
+        category: "Uncategorised",
+        note: "",
+        occurredAt: new Date(input.occurredAt).toISOString(),
+        timeBasis: "payment",
+        reference: null,
+        excluded: false,
+        last4: null,
+      },
+    };
+  } catch (error) {
+    return { outcome: "review", message: (error as Error).message };
+  }
+}

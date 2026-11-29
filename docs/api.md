@@ -1,0 +1,62 @@
+# MVP API
+
+All bodies are JSON. Maximum request size is 20,000 bytes. Responses are no-store JSON. Errors use `{ "error": "..." }`. Browser mutations require the configured exact Origin and a passkey session. Intake accepts only a source-scoped bearer token, never an owner ID supplied by the caller.
+
+## Apple Pay intake
+
+POST `/api/ingest`, header `Authorization: Bearer <64-hex token>`:
+
+```json
+{
+  "version": 1,
+  "source": "apple_pay",
+  "eventId": "stable-uuid",
+  "amount": "12.34",
+  "currency": "SGD",
+  "merchant": "Merchant from trigger",
+  "occurredAt": "2026-11-28T12:30:00+08:00",
+  "kind": "purchase"
+}
+```
+
+Amount is a positive decimal **string** with ISO currency-appropriate precision. Currency is required even for dollar-denominated payments. `kind` defaults to purchase; an explicit actual refund event can use refund. The token must be bound to the owner's card. This endpoint never claims a Wallet refund trigger exists.
+
+## Bank-email intake
+
+POST `/api/ingest` using a bank_email token:
+
+```json
+{
+  "version": 1,
+  "source": "bank_email",
+  "eventId": "gmail:stable-message-id",
+  "provider": "dbs",
+  "sender": "ACTUAL-CONFIGURED-SENDER@dbs.com",
+  "authenticationPassed": true,
+  "subject": "Original alert subject",
+  "body": "Original alert plain text",
+  "emailReceivedAt": "2026-11-28T12:30:00+08:00"
+}
+```
+
+This is a contract example, not a real bank format. Sender/provider are configured and checked by the user-owned Gmail adapter. Gmail authentication checks must pass. A spoofed sender string by itself is not authentication; the bearer token authorises the adapter. Provider is dbs or posb. A bound token must match that provider and any account suffix; an unbound token maps a unique known suffix where possible.
+
+The candidate parser supports explicit ISO currency amounts (or S$), direction, merchant/counterparty and known payment wording. An ISO transaction timestamp is used when supplied; otherwise email time is explicitly labelled. Unknown layouts, multiple amounts or ambiguous directions are `review`, not transactions. Recurring/GIRO and non-Apple-Pay card-refund emails are `excluded`. A clearly identified Apple Pay refund alert with an incoming credit can be parsed as a refund, but its availability remains unverified. OTP/security emails are excluded without retaining their content.
+
+A durable response is HTTP 201 with `{eventId,outcome,transactionId,message}`. Exact retries return 200 and `duplicate:true`. Parsed means a candidate transaction was created/matched; it never verifies a route. Review/excluded acknowledge storage without inventing spending. A changed payload for an existing eventId returns 409. Busy intake returns 503 plus Retry-After; retain and retry the unchanged event automatically.
+
+## Private browser APIs
+
+- `POST /api/auth/register/options` with `{invite}`, then `/verify` with `{response}`: consume a valid one-time invitation and register a passkey. No public sign-up.
+- `POST /api/auth/login/options` then `/verify`: discoverable passkey sign-in. User verification required.
+- `GET /api/auth/me`, `POST /api/auth/logout`.
+- `GET /api/tracker`: current owner's transactions, instruments, token metadata (never secrets), latest health events, coverage evidence and budgets. `completeCoverage` is always false for this MVP.
+- `POST /api/instruments`: `{label,provider,last4?}`. Alias and optional last four digits only.
+- `POST /api/tokens`: `{label,source,instrumentId?}`. Returns the secret once; Apple Pay requires an owned instrument. `DELETE /api/tokens/:id` revokes it.
+- `PATCH /api/transactions/:id`: any of merchant, amountMinor, currency, category, flow, note, excluded, and rememberCategory. Original evidence, owner/source/direction/time cannot be overwritten. Flows: expense, income, transfer, refund. Own-account movement must be classified transfer to stay outside spending.
+- `PUT /api/budgets`: `{month:"YYYY-MM",category,amountMinor}` in SGD; 0 clears that category's effective budget.
+- `POST /api/coverage`: `{eventId,kind,iosMajor?,reference,testedAt,notes,confirmRealTest:true}`. Requires an actual owned parsed event, mapped instrument and correct evidence kind (`ios26_device` with iosMajor 26, or `redacted_real_email`). No synthetic/automatic verification. A private evidence reference is an attestation, not independent proof.
+- `DELETE /api/coverage/:id`: remove invalidated evidence.
+- `GET /api/events/:id`: owned redacted evidence for debugging.
+
+No API exists for manual per-payment transaction creation. Incoming bank transfers default to transfers. Outgoing PayNow/PayLah payments default to expenses; correct personal transfers using transaction edits. Monetary accounting never silently adds different currencies together.

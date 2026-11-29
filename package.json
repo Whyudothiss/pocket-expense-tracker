@@ -1,0 +1,40 @@
+{
+  "name": "singapore-expense-tracker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A private Singapore expense tracker with Apple Pay and bank alert intake",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "coverage": "node scripts/coverage.mjs",
+    "parse:email": "node --import tsx scripts/parse-email.ts",
+    "dev": "npm run build && wrangler dev --port 8787 --var APP_ORIGIN:http://localhost:8787",
+    "build": "tsc --noEmit && vite build",
+    "db:migrate": "wrangler d1 migrations apply DB --local",
+    "provision": "node scripts/provision.mjs",
+    "deploy": "npm run build && wrangler deploy",
+    "test": "node --test test/*.test.mjs && node --import tsx --test test/*.test.ts",
+    "check": "npm run build && npm test"
+  },
+  "dependencies": {
+    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/server": "^14.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261128.1",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "prettier": "^3.10.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "wrangler": "^4.169.0"
+  }
+}
