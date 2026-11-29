@@ -21,6 +21,7 @@ import {
   toMinor,
 } from "../shared/money";
 import "./style.css";
+import { ApiError, BrowserSession } from "./session";
 
 interface Tracker {
   user: { id: string; label: string };
@@ -122,24 +123,6 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
       {paths[name] ?? paths.wallet}
     </svg>
   );
-}
-async function api<T = { ok: boolean }>(
-  path: string,
-  method = "GET",
-  data?: unknown,
-): Promise<T> {
-  const response = await fetch(`/api${path}`, {
-    method,
-    credentials: "same-origin",
-    headers: data === undefined ? {} : { "Content-Type": "application/json" },
-    body: data === undefined ? undefined : JSON.stringify(data),
-  });
-  const value = await response.json();
-  if (!response.ok)
-    throw new Error(
-      (value as { error?: string }).error || "Could not complete the request.",
-    );
-  return value as T;
 }
 function Modal({
   title,
@@ -287,6 +270,7 @@ function App() {
   const [demo, setDemo] = useState(false);
   const [locked, setLocked] = useState(true);
   const [loading, setLoading] = useState(false);
+  const [restoring, setRestoring] = useState(true);
   const [error, setError] = useState("");
   const [invite, setInvite] = useState("");
   const [register, setRegister] = useState(false);
@@ -303,33 +287,64 @@ function App() {
     source: string;
   } | null>(null);
   const [notice, setNotice] = useState("");
-  const load = async () => {
-    const next = await api<Tracker>("/tracker");
-    setData(next);
+  const session = useRef<BrowserSession<Tracker> | null>(null);
+  const clearPrivateState = () => {
+    setData(null);
+    setLocked(true);
+    setSecret(null);
+    setEdit(null);
+    setDialog(null);
+    setNotice("");
   };
+  const api = <T = { ok: boolean },>(
+    path: string,
+    method = "GET",
+    value?: unknown,
+  ) => session.current!.request<T>(path, method, value);
+  const load = () => session.current!.refresh();
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [page, locked]);
   useEffect(() => {
-    const visibility = () => {
-      if (document.hidden && !demo) {
-        setLocked(true);
-        setData(null);
-        setSecret(null);
-        setEdit(null);
-        setDialog(null);
-      }
+    const client = new BrowserSession<Tracker>({
+      onData(next) {
+        setData(next);
+        setDemo(false);
+        setLocked(false);
+        setRestoring(false);
+      },
+      onLock(message) {
+        clearPrivateState();
+        setError(message);
+        setRestoring(false);
+      },
+      onError: (error) => setError(error.message),
+      onHidden: () => setSecret(null),
+      onChecking() {
+        clearPrivateState();
+        setRestoring(true);
+      },
+    });
+    session.current = client;
+    let mounted = true;
+    void client
+      .restore()
+      .catch((error) => {
+        if (mounted && !(error instanceof ApiError && error.status === 401))
+          setError(
+            "Could not restore your session. Check your connection or unlock again.",
+          );
+        // No existing session is normal on a first visit.
+        else if (mounted) setError("");
+      })
+      .finally(() => {
+        if (mounted) setRestoring(false);
+      });
+    return () => {
+      mounted = false;
+      client.stop();
     };
-    document.addEventListener("visibilitychange", visibility);
-    return () => document.removeEventListener("visibilitychange", visibility);
-  }, [demo]);
-  useEffect(() => {
-    if (locked || demo) return;
-    const timer = setInterval(() => {
-      load().catch((e) => setError(e.message));
-    }, 15000);
-    return () => clearInterval(timer);
-  }, [locked, demo]);
+  }, []);
   const unlock = async () => {
     setLoading(true);
     setError("");
@@ -347,9 +362,7 @@ function App() {
         const response = await startAuthentication({ optionsJSON: options });
         await api("/auth/login/verify", "POST", { response });
       }
-      await load();
-      setDemo(false);
-      setLocked(false);
+      await session.current!.restore();
       setInvite("");
     } catch (e) {
       setError((e as Error).message);
@@ -375,18 +388,25 @@ function App() {
     }
   };
   const preview = () => {
+    session.current!.stop();
     setData(sampleData());
     setDemo(true);
     setLocked(false);
     setError("");
   };
   const exit = async () => {
-    if (!demo) await api("/auth/logout", "POST", {}).catch(() => {});
-    setData(null);
-    setLocked(true);
+    if (!demo) {
+      try {
+        await api("/auth/logout", "POST", {});
+      } catch {
+        setError("Could not log out. Check your connection and try again.");
+        return;
+      }
+    }
+    session.current!.stop();
+    clearPrivateState();
     setDemo(false);
-    setSecret(null);
-    setNotice("");
+    setError("");
   };
   const open = (which: NonNullable<typeof dialog>) => {
     if (demo && which !== "guide")
@@ -464,18 +484,21 @@ function App() {
             )}
             <button
               className="primary wide"
-              disabled={loading}
+              disabled={loading || restoring}
               onClick={unlock}
             >
               <Icon name="lock" />
-              {loading
-                ? "Verifying…"
-                : register
-                  ? "Create passkey"
-                  : "Unlock with passkey"}
+              {restoring
+                ? "Restoring session…"
+                : loading
+                  ? "Verifying…"
+                  : register
+                    ? "Create passkey"
+                    : "Unlock with passkey"}
             </button>
             <button
               className="text-button wide"
+              disabled={loading || restoring}
               onClick={() => {
                 setRegister(!register);
                 setError("");
@@ -488,7 +511,11 @@ function App() {
             <div className="signin-divider">
               <span>take a look around</span>
             </div>
-            <button className="secondary wide" onClick={preview}>
+            <button
+              className="secondary wide"
+              disabled={loading || restoring}
+              onClick={preview}
+            >
               View sample tracker <Icon name="arrow" size={16} />
             </button>
             <small>

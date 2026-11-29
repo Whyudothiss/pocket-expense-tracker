@@ -5,6 +5,11 @@ import {
   verifyAuthenticationResponse,
   type AuthenticatorTransport,
 } from "@simplewebauthn/server";
+import {
+  SESSION_IDLE_MS,
+  SESSION_MAX_MS,
+  type SessionStatus,
+} from "../shared/session";
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
@@ -90,17 +95,56 @@ export interface User {
   id: string;
   label: string;
 }
-export async function requireUser(request: Request, env: Env): Promise<User> {
+function sessionStatus(
+  row: { expires_at: number; last_active_at: number },
+  now: number,
+): SessionStatus {
+  return {
+    idleExpiresAt: Math.min(
+      row.last_active_at + SESSION_IDLE_MS,
+      row.expires_at,
+    ),
+    expiresAt: row.expires_at,
+    serverNow: now,
+  };
+}
+export async function requireSession(
+  request: Request,
+  env: Env,
+): Promise<{ user: User; session: SessionStatus }> {
   const secret = cookie(request, "expense_session");
   if (!secret) throw new HttpError(401, "Unlock with your passkey.");
-  const user = await env.DB.prepare(
-    "SELECT u.id,u.label FROM sessions s JOIN users u ON u.id=s.owner_id WHERE s.hash=? AND s.expires_at>?",
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    "SELECT u.id,u.label,s.expires_at,s.last_active_at FROM sessions s JOIN users u ON u.id=s.owner_id WHERE s.hash=? AND s.expires_at>? AND s.last_active_at>?",
   )
-    .bind(await digest(secret), Date.now())
-    .first<User>();
-  if (!user)
+    .bind(await digest(secret), now, now - SESSION_IDLE_MS)
+    .first<User & { expires_at: number; last_active_at: number }>();
+  if (!row)
     throw new HttpError(401, "Session expired. Unlock with your passkey.");
-  return user;
+  return {
+    user: { id: row.id, label: row.label },
+    session: sessionStatus(row, now),
+  };
+}
+async function recordActivity(
+  request: Request,
+  env: Env,
+): Promise<SessionStatus> {
+  sameOrigin(request, env);
+  const secret = cookie(request, "expense_session");
+  if (!secret) throw new HttpError(401, "Unlock with your passkey.");
+  const now = Date.now();
+  // Check and extend atomically: a late activity request cannot revive an
+  // expired session or move its absolute expiry. Only this endpoint renews idle time.
+  const row = await env.DB.prepare(
+    "UPDATE sessions SET last_active_at=MAX(last_active_at,?) WHERE hash=? AND expires_at>? AND last_active_at>? RETURNING expires_at,last_active_at",
+  )
+    .bind(now, await digest(secret), now, now - SESSION_IDLE_MS)
+    .first<{ expires_at: number; last_active_at: number }>();
+  if (!row)
+    throw new HttpError(401, "Session expired. Unlock with your passkey.");
+  return sessionStatus(row, now);
 }
 export function sameOrigin(request: Request, env: Env) {
   if (request.headers.get("Origin") !== env.APP_ORIGIN)
@@ -137,12 +181,13 @@ async function takeChallenge(request: Request, env: Env, kind: string) {
     throw new HttpError(400, "Passkey challenge expired or already used.");
   return challenge;
 }
-async function newSession(env: Env, ownerId: string) {
+export async function newSession(env: Env, ownerId: string) {
   const secret = randomSecret();
+  const now = Date.now();
   await env.DB.prepare(
-    "INSERT INTO sessions(hash,owner_id,expires_at) VALUES(?,?,?)",
+    "INSERT INTO sessions(hash,owner_id,expires_at,last_active_at) VALUES(?,?,?,?)",
   )
-    .bind(await digest(secret), ownerId, Date.now() + 12 * 3600000)
+    .bind(await digest(secret), ownerId, now + SESSION_MAX_MS, now)
     .run();
   return setCookie(env, "expense_session", secret, 12 * 3600);
 }
@@ -156,8 +201,10 @@ export async function authRoute(
   path: string,
 ): Promise<Response | null> {
   const rpID = new URL(env.APP_ORIGIN).hostname;
+  if (path === "/api/session/activity" && request.method === "POST")
+    return json({ session: await recordActivity(request, env) });
   if (path === "/api/auth/me" && request.method === "GET")
-    return json({ user: await requireUser(request, env) });
+    return json(await requireSession(request, env));
   if (!path.startsWith("/api/auth/") || request.method !== "POST") return null;
   sameOrigin(request, env);
   if (path === "/api/auth/logout") {

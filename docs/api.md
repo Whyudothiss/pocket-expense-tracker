@@ -49,8 +49,10 @@ A durable response is HTTP 201 with `{eventId,outcome,transactionId,message}`. E
 
 - `POST /api/auth/register/options` with `{invite}`, then `/verify` with `{response}`: consume a valid one-time invitation and register a passkey. No public sign-up.
 - `POST /api/auth/login/options` then `/verify`: discoverable passkey sign-in. User verification required.
-- `GET /api/auth/me`, `POST /api/auth/logout`.
-- `GET /api/tracker`: current owner's transactions, instruments, token metadata (never secrets), latest health events, coverage evidence and budgets. `completeCoverage` is always false for this MVP.
+- `GET /api/auth/me`: returns `{user,session}` for a valid session without renewing inactivity. Session metadata is `{idleExpiresAt,expiresAt,serverNow}` in Unix milliseconds; `idleExpiresAt` is capped at the absolute expiry.
+- `POST /api/session/activity`: same-origin cookie-authenticated activity acknowledgement; returns `{session}` with a renewed 30-minute inactivity deadline, capped at the original 12-hour expiry. No client timestamp is accepted. Expired/revoked sessions return 401 and cannot be revived. This is separate from the passkey-attempt rate limit.
+- `POST /api/auth/logout`: revokes the current server session and clears its cookie.
+- `GET /api/tracker`: current owner's transactions, instruments, token metadata (never secrets), latest health events, coverage evidence, budgets and session metadata. `completeCoverage` is always false for this MVP. Reads and automatic polling never renew inactivity.
 - `POST /api/instruments`: `{label,provider,last4?}`. Alias and optional last four digits only.
 - `POST /api/tokens`: `{label,source,instrumentId?}`. Returns the secret once; Apple Pay requires an owned instrument. `DELETE /api/tokens/:id` revokes it.
 - `PATCH /api/transactions/:id`: any of merchant, amountMinor, currency, category, flow, note, excluded, and rememberCategory. Original evidence, owner/source/direction/time cannot be overwritten. Flows: expense, income, transfer, refund. Own-account movement must be classified transfer to stay outside spending.
