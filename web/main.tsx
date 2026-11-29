@@ -409,7 +409,7 @@ function App() {
         </header>
         <main className="welcome-body">
           <section>
-            <span className="eyebrow">LESS LOGGING. MORE LIVING.</span>
+            <span className="eyebrow">Your everyday spending</span>
             <h1>
               Your money,
               <br />a little clearer.
@@ -439,9 +439,7 @@ function App() {
             <div className="signin-symbol">
               <Icon name="wallet" size={30} />
             </div>
-            <h2>
-              {register ? "Make yourself at home" : "Welcome to your pocket"}
-            </h2>
+            <h2>{register ? "Create your passkey" : "Welcome back"}</h2>
             <p>
               {register
                 ? "Use your one-time invitation to create a passkey."
@@ -562,9 +560,7 @@ function App() {
               className={`transaction ${t.excluded ? "muted-transaction" : ""}`}
               onClick={() => setEdit(t)}
             >
-              <span
-                className={`merchant-icon cat-${CATEGORIES.indexOf(t.category) % 5}`}
-              >
+              <span className="merchant-icon">
                 <Icon
                   name={
                     t.flow === "transfer"
@@ -653,7 +649,7 @@ function App() {
           <img src="/icon.svg" alt="" />
           pocket<span className="brand-dot">.</span>
         </a>
-        <p className="nav-caption">YOUR EVERYDAY</p>
+        <p className="nav-caption">Your everyday</p>
         <nav>
           {(
             ["Overview", "Transactions", "Connections", "Coverage"] as Page[]
@@ -661,6 +657,7 @@ function App() {
             <button
               key={p}
               className={p === page ? "nav-item active" : "nav-item"}
+              aria-current={p === page ? "page" : undefined}
               onClick={() => {
                 setPage(p);
                 setError("");
@@ -752,17 +749,17 @@ function App() {
             <div>
               <span className="eyebrow">
                 {page === "Overview"
-                  ? "THE LITTLE THINGS ADD UP"
-                  : "YOUR MONEY, IN FOCUS"}
+                  ? "Your everyday spending"
+                  : "Your money, in focus"}
               </span>
               <h1>
                 {page === "Overview"
-                  ? "A clearer picture."
+                  ? "Your overview"
                   : page === "Transactions"
-                    ? "Every little transaction."
+                    ? "Transactions"
                     : page === "Connections"
-                      ? "Connect once. Keep going."
-                      : "Know what’s covered."}
+                      ? "Connections"
+                      : "Coverage"}
               </h1>
               <p>
                 {page === "Overview"
@@ -844,22 +841,15 @@ function App() {
                     <Icon name="arrow" size={14} />
                   </button>
                 </div>
-                <div className="stat-card">
-                  <div className="stat-heading">
-                    <span>Money in motion</span>
-                    <Icon name="Transactions" />
-                  </div>
-                  <div className="stat-number">
-                    {transfers}
-                    <span className="number-unit"> transfers</span>
-                  </div>
-                  <p>Kept separate from your spending.</p>
-                  <div className="mini-note">
-                    <Icon name="info" size={15} /> Incoming transfers aren’t
-                    assumed income.
-                  </div>
-                </div>
               </section>
+              <div className="transfer-summary">
+                <Icon name="Transactions" size={16} />
+                <span>
+                  {transfers} {transfers === 1 ? "transfer" : "transfers"} kept
+                  separate from spending. Incoming transfers aren’t assumed
+                  income.
+                </span>
+              </div>
               <div className="coverage-strip">
                 <span className="coverage-emblem">
                   <Icon name="Coverage" size={19} />
@@ -907,7 +897,7 @@ function App() {
                   {spent > 0 ? (
                     <>
                       <div className="category-total">
-                        <span>THIS MONTH</span>
+                        <span>This month</span>
                         <strong>{money(spent)}</strong>
                       </div>
                       <div className="category-list">
@@ -1077,7 +1067,7 @@ function App() {
                 {data.tokens.length ? (
                   data.tokens.map((t) => (
                     <div className="connection-row" key={t.id}>
-                      <span className="merchant-icon cat-0">
+                      <span className="merchant-icon">
                         <Icon
                           name={
                             t.source === "apple_pay" ? "wallet" : "Transactions"
@@ -1095,7 +1085,9 @@ function App() {
                         </small>
                         <small>{t.last_message}</small>
                       </div>
-                      <span className={`pill ${t.revoked_at ? "" : "green"}`}>
+                      <span
+                        className={`pill ${t.revoked_at ? "" : "confirmed"}`}
+                      >
                         {t.revoked_at ? "Revoked" : "Active"}
                       </span>
                       {!t.revoked_at && (
@@ -1129,7 +1121,7 @@ function App() {
                   data.events.slice(0, 20).map((e) => (
                     <div className="event-row" key={e.id}>
                       <span
-                        className={`pill ${e.outcome === "parsed" ? "green" : e.outcome === "review" ? "amber" : ""}`}
+                        className={`pill ${e.outcome === "parsed" ? "confirmed" : e.outcome === "review" ? "amber" : ""}`}
                       >
                         {e.outcome === "review" ? "Needs review" : e.outcome}
                       </span>
@@ -1172,9 +1164,9 @@ function App() {
               </div>
               <section className="panel coverage-table">
                 <div className="coverage-table-head">
-                  <span>PAYMENT ROUTE</span>
-                  <span>STATUS</span>
-                  <span>WHAT TO KNOW</span>
+                  <span>Payment route</span>
+                  <span>Status</span>
+                  <span>What to know</span>
                 </div>
                 {COVERAGE_ROUTES.map((route) => {
                   const evidence = data.evidence.filter(
@@ -1193,7 +1185,7 @@ function App() {
                         </small>
                       </div>
                       <span
-                        className={`pill ${"excluded" in route ? "" : evidence.length ? "green" : "amber"}`}
+                        className={`pill ${"excluded" in route ? "" : evidence.length ? "confirmed" : "amber"}`}
                       >
                         {"excluded" in route
                           ? "Excluded"
