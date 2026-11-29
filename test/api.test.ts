@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../worker/index";
-import { digest, type Env } from "../worker/auth";
+import { digest, newSession, type Env } from "../worker/auth";
+import { SESSION_IDLE_MS, SESSION_MAX_MS } from "../shared/session";
 
 /** Run real schema and SQL against SQLite; only D1's transport is adapted. */
 class SQLiteD1 {
@@ -50,6 +51,12 @@ async function fixture() {
     ),
   );
   db.sqlite.exec(
+    await readFile(
+      new URL("../migrations/0002_session_activity.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.sqlite.exec(
     "INSERT INTO users VALUES('me','Alex'),('partner','Jamie'); INSERT INTO instruments VALUES('card-1','me','DBS card','dbs','1234'),('card-2','partner','POSB card','posb','5678');",
   );
   for (const [secret, owner] of [
@@ -57,8 +64,10 @@ async function fixture() {
     [otherSession, "partner"],
   ])
     await db
-      .prepare("INSERT INTO sessions VALUES(?,?,?)")
-      .bind(await digest(secret), owner, Date.now() + 3600000)
+      .prepare(
+        "INSERT INTO sessions(hash,owner_id,expires_at,last_active_at) VALUES(?,?,?,?)",
+      )
+      .bind(await digest(secret), owner, Date.now() + 3600000, Date.now())
       .run();
   for (const [id, secret, source, instrument] of [
     ["wallet", walletToken, "apple_pay", "card-1"],
@@ -144,6 +153,188 @@ test("private APIs require authentication; intake token cannot read spending", a
       })
     ).status,
     401,
+  );
+});
+test("issued sessions use persistent protected cookies and a fixed 12-hour maximum", async (t) => {
+  const now = 1800000000000;
+  t.mock.method(Date, "now", () => now);
+  const f = await fixture();
+  const header = await newSession(
+    { ...f.env, APP_ORIGIN: "https://example.test" },
+    "me",
+  );
+  assert.match(
+    header,
+    /HttpOnly; SameSite=Strict; Path=\/; Max-Age=43200; Secure$/,
+  );
+  const cookie = header.split(";")[0];
+  const result = await f.call("/auth/me", "GET", undefined, { Cookie: cookie });
+  assert.equal(result.status, 200);
+  const data = (await result.json()) as any;
+  assert.deepEqual(data.user, { id: "me", label: "Alex" });
+  assert.deepEqual(data.session, {
+    idleExpiresAt: now + SESSION_IDLE_MS,
+    expiresAt: now + SESSION_MAX_MS,
+    serverNow: now,
+  });
+});
+test("reloads and polling restore the session but never renew its inactivity deadline", async (t) => {
+  let now = 1800000000000;
+  t.mock.method(Date, "now", () => now);
+  const f = await fixture();
+  const initial = now;
+  for (const elapsed of [0, 15 * 60000, SESSION_IDLE_MS - 1]) {
+    now = initial + elapsed;
+    for (const path of ["/auth/me", "/tracker"]) {
+      const result = await f.call(path);
+      assert.equal(result.status, 200);
+      assert.equal(
+        ((await result.json()) as any).session.idleExpiresAt,
+        initial + SESSION_IDLE_MS,
+      );
+    }
+  }
+  now = initial + SESSION_IDLE_MS;
+  assert.equal((await f.call("/tracker")).status, 401);
+  assert.equal((await f.call("/auth/me")).status, 401);
+  assert.equal((await f.call("/session/activity", "POST", {})).status, 401);
+  assert.equal(
+    (
+      await f.call("/budgets", "PUT", {
+        month: "2026-11",
+        category: "Groceries",
+        amountMinor: 100,
+      })
+    ).status,
+    401,
+  );
+});
+test("real activity renews only its session and cannot extend the absolute expiry", async (t) => {
+  let now = 1800000000000;
+  t.mock.method(Date, "now", () => now);
+  const f = await fixture();
+  const initial = now;
+  await f.db
+    .prepare("UPDATE sessions SET expires_at=? WHERE hash=?")
+    .bind(initial + SESSION_MAX_MS, await digest(session))
+    .run();
+  const partner = f.db.sqlite
+    .prepare("SELECT * FROM sessions WHERE hash=?")
+    .get(await digest(otherSession));
+  for (
+    let elapsed = 20 * 60000;
+    elapsed < SESSION_MAX_MS;
+    elapsed += 20 * 60000
+  ) {
+    now = initial + elapsed;
+    const result = await f.call("/session/activity", "POST", {});
+    assert.equal(result.status, 200);
+    assert.deepEqual(((await result.json()) as any).session, {
+      idleExpiresAt: Math.min(now + SESSION_IDLE_MS, initial + SESSION_MAX_MS),
+      expiresAt: initial + SESSION_MAX_MS,
+      serverNow: now,
+    });
+  }
+  assert.deepEqual(
+    f.db.sqlite
+      .prepare("SELECT * FROM sessions WHERE hash=?")
+      .get(await digest(otherSession)),
+    partner,
+  );
+  now = initial + SESSION_MAX_MS;
+  assert.equal((await f.call("/tracker")).status, 401);
+  assert.equal((await f.call("/session/activity", "POST", {})).status, 401);
+});
+test("activity requires the browser session and exact origin, and bypasses passkey attempt limits", async () => {
+  const f = await fixture();
+  assert.equal(
+    (await f.call("/session/activity", "POST", {}, { Cookie: "" })).status,
+    401,
+  );
+  assert.equal(
+    (
+      await f.call(
+        "/session/activity",
+        "POST",
+        {},
+        { Cookie: "", Authorization: `Bearer ${walletToken}` },
+      )
+    ).status,
+    401,
+  );
+  assert.equal(
+    (
+      await f.call(
+        "/session/activity",
+        "POST",
+        {},
+        { Origin: "https://attacker.example" },
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await f.call("/session/activity", "POST", {}, { Origin: "" })).status,
+    403,
+  );
+  for (let i = 0; i < 35; i++)
+    assert.equal((await f.call("/session/activity", "POST", {})).status, 200);
+  assert.equal(
+    f.db.sqlite.prepare("SELECT COUNT(*) AS count FROM rate_limits").get()!
+      .count,
+    0,
+  );
+});
+test("explicit logout clears the cookie, invalidates the session and prevents restoration", async () => {
+  const f = await fixture();
+  const result = await f.call("/auth/logout", "POST", {});
+  assert.equal(result.status, 200);
+  assert.match(
+    result.headers.get("Set-Cookie")!,
+    /expense_session=;.*Max-Age=0/,
+  );
+  assert.equal((await f.call("/tracker")).status, 401);
+  assert.equal((await f.call("/session/activity", "POST", {})).status, 401);
+  assert.equal(
+    (
+      await f.call("/tracker", "GET", undefined, {
+        Cookie: `expense_session=${otherSession}`,
+      })
+    ).status,
+    200,
+  );
+});
+test("session migration backfills sign-in time without changing users, passkeys or expiry", async () => {
+  const db = new SQLiteD1();
+  db.sqlite.exec(
+    await readFile(
+      new URL("../migrations/0001_mvp.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.sqlite.exec(
+    "INSERT INTO users VALUES('legacy','Alex'); INSERT INTO passkeys VALUES('key','legacy','public',0,'[]'); INSERT INTO sessions VALUES('old','legacy',1800000000000);",
+  );
+  db.sqlite.exec(
+    await readFile(
+      new URL("../migrations/0002_session_activity.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(
+    { ...db.sqlite.prepare("SELECT * FROM sessions").get() },
+    {
+      hash: "old",
+      owner_id: "legacy",
+      expires_at: 1800000000000,
+      last_active_at: 1800000000000 - SESSION_MAX_MS,
+    },
+  );
+  assert.equal(
+    db.sqlite
+      .prepare("SELECT COUNT(*) AS count FROM passkeys WHERE owner_id='legacy'")
+      .get()!.count,
+    1,
   );
 });
 test("intake credentials bind owner, source and instrument", async () => {

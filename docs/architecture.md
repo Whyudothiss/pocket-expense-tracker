@@ -6,7 +6,11 @@ Pocket uses a React/TypeScript frontend, a Cloudflare Worker and D1. It receives
 
 The browser uses invite-only WebAuthn passkeys with required user verification, origin/RP validation and five-minute one-use challenges. Invitations last 24 hours and are consumed atomically during enrollment. Authentication attempts are rate-limited per IP.
 
-Sessions use HttpOnly, SameSite=Strict cookies, Secure on HTTPS, with a 12-hour server expiry. The frontend clears private state and requests verification when hidden or reloaded. Private API queries enforce owner filters. Background credentials are separate, revocable and scoped to one owner and source; they cannot read or edit expenses.
+Sessions use HttpOnly, SameSite=Strict cookies, Secure on HTTPS, with a fixed 12-hour server expiry and a 30-minute inactivity limit. Every private request checks both deadlines on the server. Only the same-origin, cookie-authenticated `POST /api/session/activity` endpoint renews inactivity; it never extends the 12-hour maximum or revives an expired session. Browser pointer, keyboard and scroll interactions trigger activity updates, coalesced to at most one every 15 seconds with a trailing update while visible. Automatic polling, intake events, session checks and simply showing the app do not renew inactivity.
+
+The frontend restores a valid cookie session after a refresh or reopening, without another passkey prompt. It refreshes data every 15 seconds while visible and rechecks on return from the background or browser page restoration. At the known deadline it clears the private view while checking the server, allowing activity from another tab to be respected. Expiry or any private API's HTTP 401 clears private state and returns to passkey sign-in. One-time intake secrets are cleared when hidden. Pending responses cannot restore private state after logout or leaving the tracker. Explicit logout revokes the server session and clears the cookie; a network failure is shown so logout can be retried.
+
+Private API queries enforce owner filters. Background credentials are separate, revocable and scoped to one owner and source; they cannot read or edit expenses.
 
 ## Ingestion
 
@@ -31,6 +35,8 @@ SGD and Asia/Singapore are defaults. Integer minor units avoid floating-point ac
 ## Deployment boundary
 
 Static assets are served by Workers, with `/api/*` routed through the Worker. Asset headers provide CSP and other security headers independently of Worker responses. D1 migrations establish foreign keys and immutable-evidence triggers. Production origin and database identity are supplied by a local, untracked Wrangler configuration based on the repository template.
+
+Apply `0002_session_activity.sql` to the existing database before deploying the session-timeout code. It adds session activity tracking without changing users, passkeys or the original expiry. Legacy sessions use their original sign-in time because prior activity was not recorded, so they may require one fresh sign-in. This migration does not reprovision accounts or replace the database.
 
 The public shell and fictional sample preview contain no real financial data. Production credentials, databases, device screenshots and personal operating notes do not belong in Git. No deployment, account creation or data migration runs merely by cloning the repository.
 

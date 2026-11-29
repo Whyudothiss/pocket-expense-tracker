@@ -5,7 +5,7 @@ import {
   HttpError,
   json,
   randomSecret,
-  requireUser,
+  requireSession,
   sameOrigin,
   type Env,
 } from "./auth";
@@ -51,7 +51,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
     return ingest(request, env);
   const authentication = await authRoute(request, env, path);
   if (authentication) return authentication;
-  const user = await requireUser(request, env);
+  const { user, session } = await requireSession(request, env);
   if (!["GET", "HEAD"].includes(request.method)) sameOrigin(request, env);
   if (path === "/api/tracker" && request.method === "GET") {
     const [items, instruments, tokens, events, evidence, budgets] =
@@ -85,6 +85,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       ]);
     return json({
       user,
+      session,
       transactions: items,
       instruments: instruments.results,
       tokens: tokens.results,
