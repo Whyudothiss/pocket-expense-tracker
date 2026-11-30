@@ -21,6 +21,8 @@ import {
   toMinor,
 } from "../shared/money";
 import "./style.css";
+import { Icon } from "./icons";
+import { TransactionsPage } from "./transactions";
 import { ApiError, BrowserSession } from "./session";
 
 interface Tracker {
@@ -34,96 +36,6 @@ interface Tracker {
   truncated?: boolean;
 }
 type Page = "Overview" | "Transactions" | "Connections" | "Coverage";
-const paths: Record<string, React.ReactNode> = {
-  Overview: (
-    <>
-      <rect x="3" y="3" width="7" height="7" rx="1.5" />
-      <rect x="14" y="3" width="7" height="7" rx="1.5" />
-      <rect x="3" y="14" width="7" height="7" rx="1.5" />
-      <rect x="14" y="14" width="7" height="7" rx="1.5" />
-    </>
-  ),
-  Transactions: (
-    <>
-      <path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4 4-4-4 4-4" />
-    </>
-  ),
-  Connections: (
-    <>
-      <path
-        d="m10 13 4-4m-6 7-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m4 0 2-2a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"
-        transform="translate(1 -1)"
-      />
-    </>
-  ),
-  Coverage: (
-    <>
-      <path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z" />
-      <path d="m8 12 3 3 5-6" />
-    </>
-  ),
-  arrow: <path d="m8 5 7 7-7 7" />,
-  plus: <path d="M12 5v14M5 12h14" />,
-  close: <path d="m6 6 12 12M18 6 6 18" />,
-  wallet: (
-    <>
-      <rect x="3" y="5" width="18" height="15" rx="3" />
-      <path d="M3 8V6a2 2 0 0 1 2-2l12-2v3m0 7h4v4h-4a2 2 0 0 1 0-4" />
-    </>
-  ),
-  food: (
-    <>
-      <path d="M6 3v7m-3-7v5a3 3 0 0 0 6 0V3M6 11v10M17 21V3c-5 4-5 10 0 10" />
-    </>
-  ),
-  transport: (
-    <>
-      <rect x="5" y="3" width="14" height="15" rx="4" />
-      <path d="M5 11h14M8 18l-2 3m10-3 2 3M8 14h.01M16 14h.01" />
-    </>
-  ),
-  shopping: (
-    <>
-      <path d="M5 7h14l2 14H3zM8 8V6a4 4 0 0 1 8 0v2" />
-    </>
-  ),
-  lock: (
-    <>
-      <rect x="5" y="10" width="14" height="11" rx="3" />
-      <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3" />
-    </>
-  ),
-  search: (
-    <>
-      <circle cx="10" cy="10" r="6" />
-      <path d="m15 15 6 6" />
-    </>
-  ),
-  check: <path d="m5 12 4 4L19 6" />,
-  info: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 11v6m0-10v.1" />
-    </>
-  ),
-};
-function Icon({ name, size = 20 }: { name: string; size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {paths[name] ?? paths.wallet}
-    </svg>
-  );
-}
 function Modal({
   title,
   children,
@@ -214,6 +126,7 @@ function sampleData(): Tracker {
   });
   return {
     user: { id: "sample", label: "Alex" },
+    // Fictional activity also demonstrates scrolling and five-item mobile pages.
     transactions: [
       sample("sample-1", "Toast Box", 680, "Food & drinks", 0),
       sample("sample-2", "FairPrice Finest", 4235, "Groceries", 2),
@@ -227,6 +140,13 @@ function sampleData(): Tracker {
         source: "bank_email",
         channel: "paynow",
       },
+      sample("sample-6", "Kopitiam", 850, "Food & drinks", 28),
+      sample("sample-7", "Cold Storage", 3350, "Groceries", 31),
+      sample("sample-8", "SimplyGo", 218, "Transport", 35),
+      sample("sample-9", "SaladStop!", 1450, "Food & drinks", 47),
+      sample("sample-10", "Popular", 2990, "Shopping", 50),
+      sample("sample-11", "Grab", 1860, "Transport", 53),
+      sample("sample-12", "MUJI", 4010, "Shopping", 70),
     ],
     instruments: [
       {
@@ -275,8 +195,6 @@ function App() {
   const [invite, setInvite] = useState("");
   const [register, setRegister] = useState(false);
   const [month, setMonth] = useState(singaporeMonth(new Date().toISOString()));
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("All activity");
   const [edit, setEdit] = useState<Transaction | null>(null);
   const [dialog, setDialog] = useState<
     "account" | "token" | "budget" | "verify" | "guide" | null
@@ -560,19 +478,7 @@ function App() {
   const verificationCount = new Set(
     data.evidence.map((e) => `${e.instrument_id}/${e.route}`),
   ).size;
-  const visible = monthly.filter(
-    (t) =>
-      `${t.merchant} ${t.category} ${t.channel} ${t.note}`
-        .toLowerCase()
-        .includes(search.toLowerCase()) &&
-      (filter === "All activity" ||
-        (filter === "Spending"
-          ? ["expense", "refund"].includes(t.flow)
-          : filter === "Transfers"
-            ? t.flow === "transfer"
-            : t.possibleDuplicate || t.category === "Uncategorised")),
-  );
-  const list = (items: Transaction[]) =>
+  const list = (items: Transaction[], filtered = false) =>
     items.length ? (
       <div className="transaction-list">
         {items.map((t, index) => (
@@ -647,14 +553,14 @@ function App() {
           <Icon name="wallet" size={30} />
         </span>
         <h3>
-          {search ? "No matching activity" : "Your next payment belongs here"}
+          {filtered ? "No matching activity" : "Your next payment belongs here"}
         </h3>
         <p>
-          {search
-            ? "Try another merchant or category."
+          {filtered
+            ? "Try another period, merchant, category or activity filter."
             : "Connect a Wallet automation or bank alert inbox. Your supported transactions will arrive automatically."}
         </p>
-        {!search && (
+        {!filtered && (
           <button className="secondary" onClick={() => setPage("Connections")}>
             Set up a connection <Icon name="arrow" size={15} />
           </button>
@@ -798,7 +704,7 @@ function App() {
                       : "A working intake is a start. Real tests build confidence."}
               </p>
             </div>
-            {["Overview", "Transactions"].includes(page) && (
+            {page === "Overview" && (
               <label className="month-picker">
                 <input
                   type="month"
@@ -979,47 +885,11 @@ function App() {
           )}
 
           {page === "Transactions" && (
-            <section className="panel">
-              <div className="transaction-toolbar">
-                <label className="search">
-                  <Icon name="search" size={18} />
-                  <input
-                    placeholder="Search activity…"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    aria-label="Search transactions"
-                  />
-                </label>
-                <select
-                  aria-label="Filter transactions"
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                >
-                  {[
-                    "All activity",
-                    "Spending",
-                    "Transfers",
-                    "Needs attention",
-                  ].map((f) => (
-                    <option key={f}>{f}</option>
-                  ))}
-                </select>
-                <span>{visible.length} transactions</span>
-              </div>
-              {unconverted > 0 && (
-                <p className="inline-note">
-                  Foreign amounts keep their original currencies. No FX rate is
-                  guessed.
-                </p>
-              )}
-              {data.truncated && (
-                <p className="inline-note">
-                  Showing the latest 5,000 transactions; older activity is not
-                  included in this view.
-                </p>
-              )}
-              {list(visible)}
-            </section>
+            <TransactionsPage
+              transactions={data.transactions}
+              truncated={data.truncated}
+              renderActivity={list}
+            />
           )}
 
           {page === "Connections" && (

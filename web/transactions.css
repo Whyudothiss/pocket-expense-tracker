@@ -1,0 +1,406 @@
+.transaction-period-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.transaction-period-modes {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 11px;
+  background: #e7e7e7;
+}
+.transaction-period-modes button {
+  border: 0;
+  padding: 8px 15px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  min-height: 34px;
+}
+.transaction-period-modes button[aria-pressed="true"] {
+  background: var(--charcoal);
+  color: white;
+}
+.transaction-range-navigation {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.transaction-range-button {
+  min-width: 0;
+  line-height: 1.5;
+}
+.transaction-period-warning {
+  padding: 13px 16px;
+  margin-bottom: 18px;
+  background: var(--amber-surface);
+  border: 1px solid var(--amber-border);
+  border-radius: 10px;
+  color: var(--amber);
+  font-size: 12px;
+}
+.transaction-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(265px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.transaction-activity-panel {
+  padding: 20px;
+}
+.transaction-activity-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 17px;
+  scroll-margin-top: 20px;
+}
+.transaction-activity-heading h2 {
+  font-size: 16px;
+}
+.transaction-activity-heading small {
+  font-size: 11px;
+  text-align: right;
+}
+.transaction-activity-search {
+  width: 100%;
+  max-width: none;
+  margin-bottom: 12px;
+}
+.transaction-activity-search input {
+  width: 100%;
+}
+.transaction-activity-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 13px;
+}
+.transaction-activity-toolbar small {
+  font-size: 11px;
+}
+.transaction-activity-toolbar select {
+  width: auto;
+  max-width: 165px;
+  min-height: 35px;
+  padding: 7px 9px;
+  font-size: 12px;
+}
+.transaction-activity-scroll {
+  max-height: 410px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #aaa transparent;
+  scroll-padding-block: 8px;
+}
+.transaction-activity-scroll .transaction-list {
+  padding: 0 4px 4px 0;
+}
+.transaction-activity-scroll .transaction {
+  min-height: 66px;
+  padding: 13px 8px;
+  gap: 10px;
+}
+.transaction-activity-scroll .transaction-date {
+  display: none;
+}
+.transaction-activity-scroll .merchant strong,
+.transaction-activity-scroll .transaction-amount strong {
+  font-size: 13px;
+}
+.transaction-activity-scroll .merchant > span {
+  font-size: 11px;
+}
+.transaction-activity-scroll .transaction-amount small {
+  font-size: 10px;
+  max-width: 116px;
+}
+.transaction-activity-scroll .day-label {
+  padding: 13px 8px 5px;
+  background: var(--surface);
+}
+.transaction-activity-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 50px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}
+.transaction-activity-footer .text-button {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.transaction-activity-footer .text-button:disabled {
+  background: transparent;
+  color: var(--muted);
+}
+.transaction-pagination {
+  display: flex;
+  gap: 6px;
+}
+.transaction-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.transaction-spending-card {
+  padding: 24px;
+  background: var(--charcoal);
+  color: white;
+  border-radius: 17px;
+}
+.transaction-spending-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: #e0e0e0;
+}
+.transaction-spending-amount {
+  font-size: clamp(28px, 3.1vw, 40px);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -1.4px;
+  line-height: 1.2;
+  margin: 16px 0 12px;
+  overflow-wrap: anywhere;
+}
+.transaction-spending-card > p {
+  color: #dadada;
+  font-size: 12px;
+}
+.transaction-spending-meta {
+  margin-top: 21px;
+  padding-top: 13px;
+  border-top: 1px solid rgb(255 255 255 / 18%);
+  color: #dadada;
+  font-size: 11px;
+}
+.transaction-category-panel {
+  padding: 21px;
+}
+.transaction-category-panel h2 {
+  font-size: 16px;
+}
+.transaction-category-list {
+  margin-top: 8px;
+}
+.transaction-category-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.transaction-category-row:last-child {
+  border-bottom: 0;
+}
+.transaction-category-row small {
+  font-size: 11px;
+  margin-top: 3px;
+}
+.transaction-category-row strong {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.transaction-category-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.transaction-summary-note,
+.transaction-currency-note {
+  margin-top: 7px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.8;
+}
+.transaction-category-empty {
+  padding: 25px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.8;
+}
+.period-calendar {
+  width: min(400px, calc(100% - 28px));
+  padding: 24px;
+}
+.calendar-month-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 18px 0 15px;
+}
+.calendar-month-heading strong {
+  font-size: 15px;
+}
+.period-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px 0;
+}
+.calendar-weekday {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+  padding: 4px 0 10px;
+}
+.calendar-date {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+.calendar-date.in-range {
+  background: #e8e8e8;
+}
+.calendar-date.endpoint {
+  background: var(--charcoal);
+  color: white;
+  border-radius: 8px;
+}
+.calendar-date-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  margin: 20px 0 12px;
+}
+.calendar-date-fields input {
+  min-width: 0;
+  padding: 10px 7px;
+  font-size: 12px;
+}
+.calendar-help {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+  margin-bottom: 10px;
+}
+.period-calendar small {
+  font-size: 11px;
+  line-height: 1.7;
+}
+.calendar-validation {
+  color: var(--danger);
+  font-size: 12px;
+  margin-top: 12px;
+}
+.calendar-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 22px;
+}
+@media (hover: hover) {
+  .transaction-period-modes button:not([aria-pressed="true"]):hover,
+  .calendar-date:not(.endpoint):hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+@media (max-width: 1000px) {
+  .transaction-workspace {
+    grid-template-columns: 1fr;
+  }
+  .transaction-summary {
+    order: -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+@media (max-width: 600px) {
+  .transaction-period-controls {
+    gap: 13px;
+  }
+  .transaction-period-modes,
+  .transaction-range-navigation {
+    width: 100%;
+  }
+  .transaction-period-modes button {
+    flex: 1;
+    padding: 9px 4px;
+  }
+  .transaction-range-button {
+    flex: 1;
+    padding: 10px 7px;
+  }
+  .transaction-range-navigation > .icon-button {
+    flex-shrink: 0;
+  }
+  .transaction-summary {
+    display: flex;
+  }
+  .transaction-spending-card {
+    padding: 23px;
+  }
+  .transaction-spending-amount {
+    font-size: 37px;
+  }
+  .transaction-category-panel,
+  .transaction-activity-panel {
+    padding: 18px;
+  }
+  .transaction-activity-scroll {
+    max-height: none;
+    overflow-y: visible;
+    scrollbar-gutter: auto;
+  }
+  .transaction-activity-toolbar select {
+    font-size: 16px;
+    max-width: 175px;
+  }
+  .transaction-activity-search input {
+    font-size: 16px;
+  }
+  .transaction-activity-scroll .merchant-icon {
+    width: 30px;
+    height: 32px;
+  }
+  .transaction-activity-scroll .transaction {
+    gap: 8px;
+    padding-inline: 5px;
+  }
+  .transaction-activity-scroll .transaction-amount {
+    min-width: 75px;
+  }
+  .transaction-activity-scroll .transaction-amount small {
+    max-width: 100px;
+  }
+  .calendar-date-fields {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .calendar-date-fields input {
+    font-size: 16px;
+  }
+}
