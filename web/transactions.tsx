@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Category, Transaction } from "../shared/model";
+import type { Transaction } from "../shared/model";
 import { money } from "../shared/money";
 import { Icon } from "./icons";
 import {
@@ -26,20 +26,10 @@ import {
   type TransactionPeriod,
 } from "./transaction-period";
 import "./transactions.css";
+import { categoryColours } from "./design";
+import { AnimatedMoney, useDialogMotion } from "./motion";
 
 const modes: PeriodMode[] = ["Day", "Week", "Month", "Custom"];
-const categoryColours: Record<Category, string> = {
-  "Food & drinks": "#587c9b",
-  Groceries: "#628e88",
-  Transport: "#b58a4a",
-  Shopping: "#b87163",
-  Entertainment: "#7b8fa2",
-  Health: "#8b976d",
-  Travel: "#547e8f",
-  Bills: "#8b95a4",
-  Income: "#8b8174",
-  Uncategorised: "#777777",
-};
 
 function PeriodCalendar({
   value,
@@ -50,15 +40,12 @@ function PeriodCalendar({
   onApply: (period: TransactionPeriod) => void;
   onClose: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
+  const { ref, requestClose } = useDialogMotion(onClose);
   const titleId = useId();
   const [draft, setDraft] = useState(value);
   const [month, setMonth] = useState(value.start.slice(0, 7));
   const [pickingEnd, setPickingEnd] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
   const first = new Date(`${month}-01T12:00:00Z`);
   const offset = (first.getUTCDay() + 6) % 7;
   const last = new Date(first);
@@ -77,9 +64,12 @@ function PeriodCalendar({
       ref={ref}
       className="period-calendar"
       aria-labelledby={titleId}
-      onCancel={onClose}
+      onCancel={(event) => {
+        event.preventDefault();
+        requestClose();
+      }}
       onClick={(event) => {
-        if (event.target === ref.current) onClose();
+        if (event.target === ref.current) requestClose();
       }}
     >
       <div className="modal-heading">
@@ -87,7 +77,7 @@ function PeriodCalendar({
         <button
           type="button"
           className="icon-button"
-          onClick={onClose}
+          onClick={requestClose}
           aria-label="Close calendar"
         >
           <Icon name="close" />
@@ -113,6 +103,7 @@ function PeriodCalendar({
             return;
           }
           onApply(selected);
+          requestClose();
         }}
       >
         <div className="calendar-month-heading">
@@ -225,7 +216,7 @@ function PeriodCalendar({
           </p>
         )}
         <div className="calendar-actions">
-          <button type="button" className="secondary" onClick={onClose}>
+          <button type="button" className="secondary" onClick={requestClose}>
             Cancel
           </button>
           <button className="primary">Apply period</button>
@@ -296,6 +287,11 @@ export function TransactionsPage({
       <div className="transaction-period-controls">
         <div
           className="transaction-period-modes"
+          style={
+            {
+              "--period-index": modes.indexOf(period.mode),
+            } as import("react").CSSProperties
+          }
           role="group"
           aria-label="Time period"
         >
@@ -487,11 +483,11 @@ export function TransactionsPage({
             aria-label="Total spending"
           >
             <div className="transaction-spending-label">
-              <span>Total spending</span>
+              <span>Total spent</span>
               <Icon name="wallet" size={19} />
             </div>
             <div className="transaction-spending-amount">
-              {money(summary.spent)}
+              <AnimatedMoney amount={summary.spent} />
             </div>
             <p>{formatPeriod(period)}</p>
             <div className="transaction-spending-meta">
@@ -535,12 +531,6 @@ export function TransactionsPage({
                 No SGD spending this period. Choose another date range.
               </p>
             )}
-            <p className="transaction-summary-note">
-              Period totals exclude transfers, excluded payments and unconverted
-              currencies. Refunds reduce spending.
-              <br />
-              Activity filters don’t change this summary.
-            </p>
             {summary.unconverted > 0 && (
               <p className="transaction-currency-note">
                 {summary.unconverted} foreign-currency{" "}
@@ -561,7 +551,6 @@ export function TransactionsPage({
           onApply={(next) => {
             setPeriod(next);
             setAnchor(next.start);
-            setCalendarValue(null);
           }}
         />
       )}

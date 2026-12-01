@@ -3,8 +3,8 @@
   "short_name": "Pocket",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f1f1f1",
-  "theme_color": "#f1f1f1",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [
     {
       "src": "/icon.svg",

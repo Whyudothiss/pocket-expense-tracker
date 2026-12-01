@@ -183,6 +183,32 @@ export function spendingSummary(transactions: Transaction[]) {
     ).length,
   };
 }
+
+export function dailySpending(transactions: Transaction[], month: string) {
+  const period = periodFor("Month", `${month}-01`);
+  const days = Array.from(
+    { length: Number(period.end.slice(8)) },
+    (_, index) => ({
+      date: `${month}-${String(index + 1).padStart(2, "0")}`,
+      amount: 0,
+    }),
+  );
+  for (const transaction of transactions) {
+    if (
+      transaction.excluded ||
+      transaction.currency !== "SGD" ||
+      (transaction.flow !== "expense" && transaction.flow !== "refund")
+    )
+      continue;
+    const date = singaporeDate(transaction.occurredAt);
+    if (date < period.start || date > period.end) continue;
+    days[Number(date.slice(8)) - 1].amount +=
+      transaction.flow === "refund"
+        ? -transaction.amountMinor
+        : transaction.amountMinor;
+  }
+  return days;
+}
 export function activityPage(
   transactions: Transaction[],
   requestedPage: number,

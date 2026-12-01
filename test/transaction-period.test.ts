@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { Transaction } from "../shared/model";
 import {
   activityPage,
+  dailySpending,
   filterActivity,
   formatPeriod,
   isCalendarDate,
@@ -41,6 +42,37 @@ function transaction(overrides: Partial<Transaction> = {}): Transaction {
     ...overrides,
   };
 }
+
+test("overview daily bars reconcile net spending at Singapore boundaries", () => {
+  const items = [
+    transaction({ amountMinor: 2500, occurredAt: "2026-11-29T16:00:00Z" }),
+    transaction({ amountMinor: 3000, flow: "refund" }),
+    transaction({ amountMinor: 100, occurredAt: "2026-11-01T00:00:00+08:00" }),
+    transaction({ flow: "transfer" }),
+    transaction({ flow: "income" }),
+    transaction({ currency: "USD" }),
+    transaction({ excluded: true }),
+    transaction({ occurredAt: "2026-11-30T16:00:00Z" }),
+  ];
+  const days = dailySpending(items, "2026-11");
+  assert.equal(days.length, 30);
+  assert.equal(days[0].amount, 100);
+  assert.equal(days[29].amount, -500);
+  assert.equal(
+    days.reduce((sum, day) => sum + day.amount, 0),
+    spendingSummary(
+      transactionsInPeriod(items, periodFor("Month", "2026-11-01")),
+    ).spent,
+  );
+});
+
+test("overview daily bars retain every calendar day in empty and leap months", () => {
+  const days = dailySpending([], "2028-02");
+  assert.equal(days.length, 29);
+  assert.equal(days[28].date, "2028-02-29");
+  assert.ok(days.every((day) => day.amount === 0));
+  assert.equal(dailySpending([], "2026-12").length, 31);
+});
 
 test("daily periods include both Singapore date boundaries without leaking adjacent days", () => {
   const items = [
