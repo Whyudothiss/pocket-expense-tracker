@@ -21,6 +21,8 @@ The source credential is bound to a configured card and sent through the `Author
 
 Amount is a positive decimal string without a symbol or grouping separator, using currency-appropriate precision. Currency is an explicit ISO code. A dollar symbol alone cannot distinguish SGD, USD, AUD or other currencies. Wallet's Amount value and its Currency Amount / Currency Code conversion are separate from the merchant value. Actual field extraction requires device validation.
 
+If Wallet converts Amount to text such as `$12.34`, replacing the literal `$` with an empty string is appropriate before sending `amount: "12.34"`. Keep the original currency-bearing value for the separate Currency Code extraction and send that ISO code as `currency`. Removing a symbol does not establish which currency was used. Check that the final amount contains only decimal text; do not send a Boolean or a JSON number.
+
 The event identifier and payload remain unchanged across retries. Ownership comes from the credential, never a client-supplied owner ID. An explicit real refund event can use `kind: refund`; no automatic refund trigger is assumed.
 
 ## Delivery

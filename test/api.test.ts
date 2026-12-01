@@ -5,6 +5,11 @@ import { DatabaseSync } from "node:sqlite";
 import worker from "../worker/index";
 import { digest, newSession, type Env } from "../worker/auth";
 import { SESSION_IDLE_MS, SESSION_MAX_MS } from "../shared/session";
+import {
+  completedCard,
+  receivedPayNow,
+  sentPayNow,
+} from "./fixtures/dbs-email";
 
 /** Run real schema and SQL against SQLite; only D1's transport is adapted. */
 class SQLiteD1 {
@@ -394,6 +399,39 @@ test("parsing a synthetic alert or Wallet event never verifies coverage", async 
     ((await f.call("/tracker").then((r) => r.json())) as any).evidence.length,
     0,
   );
+});
+test("DBS structured synthetic alerts persist the right counterparty, time and flow", async () => {
+  const f = await fixture();
+  for (const [id, body] of [
+    ["card", completedCard],
+    ["paynow", receivedPayNow],
+    ["paynow-out", sentPayNow],
+  ]) {
+    const payload = { ...email(`gmail:${id}`), body };
+    const response = await f.intake(payload, gmailToken);
+    assert.equal(response.status, 201);
+    assert.equal(((await response.json()) as any).outcome, "parsed");
+    const retry = await f.intake(payload, gmailToken);
+    assert.equal(retry.status, 200);
+    assert.equal(((await retry.json()) as any).duplicate, true);
+  }
+  const data = (await f.call("/tracker").then((r) => r.json())) as any;
+  assert.equal(data.transactions.length, 3);
+  const card = data.transactions.find((t: any) => t.route === "physical_card");
+  assert.equal(card.merchant, "TEST TICKET SHOP");
+  assert.equal(card.instrumentId, "card-1");
+  assert.equal(card.amountMinor, 4250);
+  assert.equal(card.occurredAt, "2026-11-28T04:18:00.000Z");
+  const incoming = data.transactions.find((t: any) => t.direction === "in");
+  assert.equal(incoming.merchant, "TEST SENDER");
+  assert.equal(incoming.flow, "transfer");
+  assert.equal(incoming.occurredAt, "2026-11-28T04:21:00.000Z");
+  const outgoing = data.transactions.find((t: any) => t.route === "paynow_out");
+  assert.equal(outgoing.merchant, "TEST RECIPIENT");
+  assert.equal(outgoing.flow, "expense");
+  assert.equal(outgoing.timeBasis, "email");
+  assert.equal(outgoing.instrumentId, "card-1");
+  assert.equal(data.evidence.length, 0);
 });
 test("excluded charges and ambiguous mail retain health events without transactions", async () => {
   const f = await fixture();

@@ -38,7 +38,83 @@ function text(input: string): string {
     .replace(/&nbsp;|&#160;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/\r/g, "")
+    .replace(/[\u00a0\u202f]/g, " ")
+    .replace(/\\[ \t]*(?=\n|$)/g, "")
+    .replace(/^([ \t]*)\*{1,2}[ \t]*([^*\n]+:)\*{1,2}/gm, "$1$2")
     .trim();
+}
+
+function emailPaymentTime(main: string): string | undefined {
+  const iso = main.match(
+    /(?:transaction (?:date|time)|payment time|date\/time)\s*:\s*(\S+)/i,
+  )?.[1];
+  if (iso) {
+    if (!validTimestamp(iso)) throw new Error("Unknown payment timestamp.");
+    return iso;
+  }
+  const labelled = main.match(/(?:^|\n)\s*Date & Time\s*:\s*([^\n]+)/i);
+  const inline = main.match(
+    /\bon (\d{1,2} [A-Za-z]{3} \d{4} \d{2}:\d{2} [A-Za-z]+)\b/i,
+  );
+  if (!labelled && !inline) return undefined;
+  const parts = (labelled?.[1] ?? inline![1])
+    .trim()
+    .match(
+      /^(\d{1,2}) ([A-Za-z]{3})(?: (\d{4}))? (\d{2}):(\d{2}) (?:\(SGT\)|SGT)\.?$/i,
+    );
+  if (!parts) throw new Error("Unknown Singapore timestamp.");
+  const [, day, month, explicitYear, hour, minute] = parts;
+  const requestDate = main.match(
+    /card transaction request dated (\d{2})\/(\d{2})\/(\d{2})\b/i,
+  );
+  const paynowDate = main.match(
+    /\bwe refer to your PAYNOW dated (\d{1,2}) ([A-Za-z]{3})(?: (\d{4}))?\./i,
+  );
+  // This layout omits the year from Date & Time, but states it in the request date.
+  // Never infer it from email receipt (which may be delayed across New Year).
+  const year =
+    explicitYear ?? (requestDate ? `20${requestDate[3]}` : paynowDate?.[3]);
+  const monthIndex =
+    [
+      "jan",
+      "feb",
+      "mar",
+      "apr",
+      "may",
+      "jun",
+      "jul",
+      "aug",
+      "sep",
+      "oct",
+      "nov",
+      "dec",
+    ].indexOf(month.toLowerCase()) + 1;
+  if (
+    (!year && !paynowDate) ||
+    !monthIndex ||
+    Number(hour) > 23 ||
+    Number(minute) > 59
+  )
+    throw new Error("Invalid Singapore timestamp.");
+  if (
+    requestDate &&
+    (Number(requestDate[1]) !== Number(day) ||
+      Number(requestDate[2]) !== monthIndex ||
+      `20${requestDate[3]}` !== year)
+  )
+    throw new Error("Conflicting transaction dates.");
+  if (
+    paynowDate &&
+    (Number(paynowDate[1]) !== Number(day) ||
+      paynowDate[2].toLowerCase() !== month.toLowerCase() ||
+      (paynowDate[3] && paynowDate[3] !== year))
+  )
+    throw new Error("Conflicting transaction dates.");
+  // Yearless PayNow confirmations retain email time. A leap year only checks
+  // the partial calendar date here; it is never emitted as the payment year.
+  const stamp = `${year ?? "2000"}-${String(monthIndex).padStart(2, "0")}-${day.padStart(2, "0")}T${hour}:${minute}:00+08:00`;
+  if (!validTimestamp(stamp)) throw new Error("Invalid Singapore timestamp.");
+  return year ? stamp : undefined;
 }
 export function redactEvidence(value: unknown): string {
   return JSON.stringify(value)
@@ -143,7 +219,26 @@ export function parseEmail(input: EmailInput): ParseResult {
     /(?:you (?:have )?(?:received|were credited)|(?:amount|funds|payment|transfer).{0,35}(?:received|credited)|(?:received|credited)\s+(?:SGD|USD|S\$)|credited to your)/i.test(
       main + "\n" + input.subject,
     );
+  const summary = main.replace(/\s+/g, " ");
+  const completed =
+    /\bwe are pleased to confirm that the transaction was completed\b/i.test(
+      summary,
+    );
+  const completedCard =
+    completed &&
+    /\bcard transaction request dated \d{2}\/\d{2}\/\d{2}\b/i.test(main) &&
+    /(?:^|\n)\s*From:\s*(?:DBS\s*\/\s*POSB|DBS|POSB)\s+card ending(?: in)?\s*\d{4}\s*(?:\n|$)/i.test(
+      main,
+    );
+  const completedPayNow =
+    completed &&
+    /\bwe refer to your PAYNOW dated \d{1,2} [A-Za-z]{3}(?: \d{4})?\./i.test(
+      summary,
+    ) &&
+    /(?:^|\n)\s*From:[^\n]*\bending\s+\d{4}\s*(?:\n|$)/i.test(main);
   const outgoing =
+    completedCard ||
+    completedPayNow ||
     /(?:you (?:have )?(?:sent|paid|transferred)|(?:amount|funds|payment|transfer).{0,35}(?:sent|debited)|debited from your|(?:purchase|transaction) (?:of|for)|card.{0,30}(?:used|charged)|payment (?:of|to))/i.test(
       main + "\n" + input.subject,
     );
@@ -190,6 +285,11 @@ export function parseEmail(input: EmailInput): ParseResult {
       /(?:^|\n)\s*(?:merchant|recipient|sender|payee|counterparty)\s*:\s*([^\n]+)/i,
     ) ??
     main.match(
+      incoming
+        ? /(?:^|\n)\s*from\s*:\s*([^\n]+)/i
+        : /(?:^|\n)\s*to\s*:\s*([^\n]+)/i,
+    ) ??
+    main.match(
       /\b(?:to|from|at)\s+([^\n]+?)(?=\s+(?:on\s+\d|using\b|via\b|with\b|for\s+(?:SGD|USD|S\$))|[.\n]|$)/i,
     );
   const merchant = merchantMatch?.[1].trim().replace(/\s+/g, " ").slice(0, 120);
@@ -198,15 +298,16 @@ export function parseEmail(input: EmailInput): ParseResult {
       outcome: "review",
       message: "A usable merchant or counterparty was not found.",
     };
-  const paymentTime = main.match(
-    /(?:transaction (?:date|time)|payment time|date\/time)\s*:\s*(\S+)/i,
-  )?.[1];
-  if (paymentTime && !validTimestamp(paymentTime))
+  let paymentTime: string | undefined;
+  try {
+    paymentTime = emailPaymentTime(main);
+  } catch {
     return {
       outcome: "review",
       message:
         "Transaction timestamp format is unknown; add a parser for the real sample.",
     };
+  }
   const last4 =
     main.match(
       /(?:ending(?: in)?|last 4 digits|[x*]{2,})\s*[: ]?\s*(\d{4})\b/i,

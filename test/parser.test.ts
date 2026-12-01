@@ -2,6 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { parseApplePay, parseEmail, redactEvidence } from "../shared/parser";
 import { toMinor, singaporeMonth } from "../shared/money";
+import {
+  completedCard,
+  receivedPayNow,
+  sentPayNow,
+} from "./fixtures/dbs-email";
 
 // All messages below are SYNTHETIC grammars, not captured bank emails.
 const time = "2026-11-28T12:00:00+08:00";
@@ -74,6 +79,88 @@ test("a synthetic card alert parses with an explicit merchant and amount", () =>
     assert.equal(r.transaction.last4, "1234");
     assert.equal(r.transaction.timeBasis, "payment");
   }
+});
+test("DBS completed-card layout uses the recipient and Singapore payment time", () => {
+  const r = email(
+    completedCard.replace("pleased to confirm", "pleased to \nconfirm"),
+  );
+  assert.equal(r.outcome, "parsed");
+  if (r.outcome !== "parsed") return;
+  assert.equal(r.transaction.direction, "out");
+  assert.equal(r.transaction.flow, "expense");
+  assert.equal(r.transaction.route, "physical_card");
+  assert.equal(r.transaction.merchant, "TEST TICKET SHOP");
+  assert.equal(r.transaction.amountMinor, 4250);
+  assert.equal(r.transaction.currency, "SGD");
+  assert.equal(r.transaction.last4, "1234");
+  assert.equal(r.transaction.reference, "111122223333");
+  assert.equal(r.transaction.occurredAt, "2026-11-28T04:18:00.000Z");
+  assert.equal(r.transaction.timeBasis, "payment");
+});
+test("DBS incoming PayNow layout uses the sender and explicit Singapore date", () => {
+  for (const body of [
+    receivedPayNow,
+    receivedPayNow.replace("From:", "* From:*").replace("To:", "*To:*"),
+    receivedPayNow
+      .replace(/^(From:|To:)/gm, "**$1**\u202f")
+      .replaceAll("\n", "\\\n"),
+    receivedPayNow.replace(/^(From:|To:)/gm, "<b>$1</b>&nbsp;"),
+  ]) {
+    const r = email(body);
+    assert.equal(r.outcome, "parsed");
+    if (r.outcome !== "parsed") continue;
+    assert.equal(r.transaction.direction, "in");
+    assert.equal(r.transaction.flow, "transfer");
+    assert.equal(r.transaction.route, "paynow_in");
+    assert.equal(r.transaction.merchant, "TEST SENDER");
+    assert.equal(r.transaction.last4, "5678");
+    assert.equal(r.transaction.occurredAt, "2026-11-28T04:21:00.000Z");
+    assert.equal(r.transaction.timeBasis, "payment");
+  }
+});
+test("DBS outgoing PayNow confirmations without a year keep email time", () => {
+  const r = email(sentPayNow);
+  assert.equal(r.outcome, "parsed");
+  if (r.outcome !== "parsed") return;
+  assert.equal(r.transaction.direction, "out");
+  assert.equal(r.transaction.route, "paynow_out");
+  assert.equal(r.transaction.flow, "expense");
+  assert.equal(r.transaction.merchant, "TEST RECIPIENT");
+  assert.equal(r.transaction.last4, "1234");
+  assert.equal(r.transaction.timeBasis, "email");
+  assert.equal(r.transaction.occurredAt, "2026-11-28T04:00:00.000Z");
+});
+test("DBS structured alerts keep incomplete, conflicting and invalid data for review", () => {
+  for (const body of [
+    completedCard.replace("was completed", "is pending approval"),
+    completedCard.replace("was completed", "was unsuccessful"),
+    completedCard.replace("was completed", "was requested"),
+    completedCard.replace("DBS/POSB card ending 1234", "TEST SENDER"),
+    completedCard.replace("TEST TICKET SHOP", "Your account ending 5678"),
+    completedCard.replace("28 Nov 12:18", "31 Nov 12:18"),
+    completedCard.replace("28/11/26", "27/11/26"),
+    completedCard.replace("12:18", "25:18"),
+    completedCard.replace("(SGT)", "(EST)"),
+    receivedPayNow.replace("28 Nov 2026", "31 Nov 2026"),
+    receivedPayNow.replace("12:21 SGT", "12:61 SGT"),
+    receivedPayNow.replace("TEST SENDER", "Your account ending 1234"),
+    receivedPayNow + "\nFee: SGD 1.00",
+    sentPayNow.replace("was completed", "is pending approval"),
+    sentPayNow.replace("28 Nov 12:25", "31 Nov 12:25"),
+    sentPayNow.replace("dated 28 Nov", "dated 27 Nov"),
+  ])
+    assert.equal(email(body).outcome, "review", body);
+});
+test("Wallet symbol stripping is valid only with a separate explicit ISO currency", () => {
+  assert.equal(
+    parseApplePay({ ...wallet, amount: "$12.34" }, "dbs", time).outcome,
+    "review",
+  );
+  assert.equal(
+    parseApplePay({ ...wallet, amount: "$12.34".replace("$", "") }, "dbs", time)
+      .outcome,
+    "parsed",
+  );
 });
 test("incoming and outgoing PayNow stay distinct", () => {
   for (const [verb, dir] of [
