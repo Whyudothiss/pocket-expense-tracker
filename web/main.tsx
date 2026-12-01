@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import "@fontsource-variable/manrope";
 import { createRoot } from "react-dom/client";
 import {
   startAuthentication,
@@ -24,6 +25,10 @@ import "./style.css";
 import { Icon } from "./icons";
 import { TransactionsPage } from "./transactions";
 import { ApiError, BrowserSession } from "./session";
+import { Overview } from "./overview";
+import { useDialogMotion, usePageMotion } from "./motion";
+import { categoryColours } from "./design";
+import "./slate.css";
 
 interface Tracker {
   user: { id: string; label: string };
@@ -45,23 +50,23 @@ function Modal({
   children: React.ReactNode;
   close: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
+  const { ref, requestClose } = useDialogMotion(close);
   return (
     <dialog
       ref={ref}
-      onCancel={close}
+      onCancel={(event) => {
+        event.preventDefault();
+        requestClose();
+      }}
       onClick={(e) => {
-        if (e.target === ref.current) close();
+        if (e.target === ref.current) requestClose();
       }}
     >
       <div className="modal-heading">
         <h2>{title}</h2>
         <button
           className="icon-button"
-          onClick={close}
+          onClick={requestClose}
           aria-label="Close dialog"
         >
           <Icon name="close" />
@@ -186,7 +191,7 @@ function sampleData(): Tracker {
 
 function App() {
   const [data, setData] = useState<Tracker | null>(null);
-  const [page, setPage] = useState<Page>("Overview");
+  const [page, setPage, pageRef] = usePageMotion<Page>("Overview");
   const [demo, setDemo] = useState(false);
   const [locked, setLocked] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -453,16 +458,6 @@ function App() {
   const monthly = data.transactions.filter(
     (t) => singaporeMonth(t.occurredAt) === month,
   );
-  const spendable = monthly.filter(
-    (t) =>
-      !t.excluded &&
-      t.currency === "SGD" &&
-      (t.flow === "expense" || t.flow === "refund"),
-  );
-  const spent = spendable.reduce(
-    (sum, t) => sum + (t.flow === "refund" ? -t.amountMinor : t.amountMinor),
-    0,
-  );
   const transfers = monthly.filter(
     (t) => t.flow === "transfer" && !t.excluded,
   ).length;
@@ -475,9 +470,6 @@ function App() {
   const budgets = data.budgets.filter((b) => b.month === month);
   const totalBudget = budgets.reduce((sum, b) => sum + b.amount_minor, 0);
   const reviewCount = data.events.filter((e) => e.outcome === "review").length;
-  const verificationCount = new Set(
-    data.evidence.map((e) => `${e.instrument_id}/${e.route}`),
-  ).size;
   const list = (items: Transaction[], filtered = false) =>
     items.length ? (
       <div className="transaction-list">
@@ -491,6 +483,15 @@ function App() {
               )}
             <button
               className={`transaction ${t.excluded ? "muted-transaction" : ""}`}
+              style={
+                {
+                  "--category-colour":
+                    t.flow === "transfer"
+                      ? "#8b95a4"
+                      : categoryColours[t.category],
+                  "--row-index": Math.min(index, 5),
+                } as React.CSSProperties
+              }
               onClick={() => setEdit(t)}
             >
               <span className="merchant-icon">
@@ -583,7 +584,18 @@ function App() {
           pocket<span className="brand-dot">.</span>
         </a>
         <p className="nav-caption">Your everyday</p>
-        <nav>
+        <nav
+          style={
+            {
+              "--nav-index": [
+                "Overview",
+                "Transactions",
+                "Connections",
+                "Coverage",
+              ].indexOf(page),
+            } as React.CSSProperties
+          }
+        >
           {(
             ["Overview", "Transactions", "Connections", "Coverage"] as Page[]
           ).map((p) => (
@@ -646,7 +658,7 @@ function App() {
             </button>
           </div>
         </header>
-        <main className="main-content">
+        <main className="main-content" ref={pageRef}>
           {demo && (
             <div className="demo-banner">
               <span>
@@ -723,58 +735,22 @@ function App() {
 
           {page === "Overview" && (
             <>
-              <section className="stats-grid">
-                <div className="stat-card featured">
-                  <div className="stat-heading">
-                    <span>Total spending</span>
-                    <span className="round-icon">
-                      <Icon name="wallet" />
-                    </span>
-                  </div>
-                  <div className="big-number">{money(spent)}</div>
-                  <p>
-                    {spendable.filter((t) => t.flow === "expense").length}{" "}
-                    purchases <span>·</span> SGD spending, after refunds
-                  </p>
-                  <div className="featured-footer">
-                    <span className="status-dot" />{" "}
-                    {demo ? "Sample activity" : "Supported sources only"}
-                    <span>{verificationCount} route tests recorded</span>
-                  </div>
-                </div>
-                <div className="stat-card">
-                  <div className="stat-heading">
-                    <span>Monthly budget</span>
-                    <button
-                      className="icon-button"
-                      onClick={() => open("budget")}
-                      aria-label="Edit budgets"
-                    >
-                      <Icon name="plus" size={18} />
-                    </button>
-                  </div>
-                  <div className="stat-number">
-                    {totalBudget ? money(totalBudget) : "Not set yet"}
-                  </div>
-                  <p>
-                    {totalBudget
-                      ? `${money(Math.max(0, totalBudget - spent))} left to spend`
-                      : "A little intention goes a long way."}
-                  </p>
-                  <meter
-                    value={Math.max(0, spent)}
-                    min={0}
-                    max={totalBudget || 1}
-                  />
-                  <button
-                    className="text-button"
-                    onClick={() => open("budget")}
-                  >
-                    {totalBudget ? "Manage budgets" : "Set a budget"}{" "}
-                    <Icon name="arrow" size={14} />
-                  </button>
-                </div>
-              </section>
+              <Overview
+                key={month}
+                transactions={monthly}
+                month={month}
+                budget={totalBudget}
+                editBudget={() => open("budget")}
+                viewTransactions={() => setPage("Transactions")}
+                recentActivity={list(
+                  [...monthly]
+                    .sort(
+                      (a, b) =>
+                        Date.parse(b.occurredAt) - Date.parse(a.occurredAt),
+                    )
+                    .slice(0, 5),
+                )}
+              />
               <div className="transfer-summary">
                 <Icon name="Transactions" size={16} />
                 <span>
@@ -803,83 +779,6 @@ function App() {
                 >
                   View coverage <Icon name="arrow" size={15} />
                 </button>
-              </div>
-              <div className="overview-grid">
-                <section className="panel">
-                  <div className="panel-heading">
-                    <div>
-                      <h2>Recent activity</h2>
-                      <p>Your latest little ins and outs.</p>
-                    </div>
-                    <button
-                      className="text-button"
-                      onClick={() => setPage("Transactions")}
-                    >
-                      View all <Icon name="arrow" size={15} />
-                    </button>
-                  </div>
-                  {list(monthly.slice(0, 5))}
-                </section>
-                <section className="panel category-panel">
-                  <div className="panel-heading">
-                    <div>
-                      <h2>Where it went</h2>
-                      <p>SGD spending by category.</p>
-                    </div>
-                  </div>
-                  {spent > 0 ? (
-                    <>
-                      <div className="category-total">
-                        <span>This month</span>
-                        <strong>{money(spent)}</strong>
-                      </div>
-                      <div className="category-list">
-                        {CATEGORIES.map((category) => ({
-                          category,
-                          value: spendable
-                            .filter((t) => t.category === category)
-                            .reduce(
-                              (s, t) =>
-                                s +
-                                (t.flow === "refund"
-                                  ? -t.amountMinor
-                                  : t.amountMinor),
-                              0,
-                            ),
-                        }))
-                          .filter((c) => c.value > 0)
-                          .sort((a, b) => b.value - a.value)
-                          .slice(0, 5)
-                          .map(({ category, value }, i) => (
-                            <div className="category-line" key={category}>
-                              <div>
-                                <span className={`category-dot dot-${i}`} />
-                                <span>{category}</span>
-                                <strong>{money(value)}</strong>
-                              </div>
-                              <meter
-                                min="0"
-                                max={Math.max(1, spent)}
-                                value={value}
-                              />
-                            </div>
-                          ))}
-                      </div>
-                    </>
-                  ) : (
-                    <div className="category-empty">
-                      <span className="leaf">↗</span>
-                      <h3>
-                        Small moments.
-                        <br />A bigger picture.
-                      </h3>
-                      <p>Your categories will fill up as payments come in.</p>
-                    </div>
-                  )}
-                  <div className="panel-footnote">
-                    Transfers and unconverted currencies are excluded.
-                  </div>
-                </section>
               </div>
             </>
           )}
