@@ -45,6 +45,10 @@ The candidate parser supports explicit ISO currency amounts (or S$), direction, 
 
 A durable response is HTTP 201 with `{eventId,outcome,transactionId,message}`. Exact retries return 200 and `duplicate:true`. Parsed means a candidate transaction was created/matched; it never verifies a route. Review/excluded acknowledge storage without inventing spending. A changed payload for an existing eventId returns 409. Busy intake returns 503 plus Retry-After; retain and retry the unchanged event automatically.
 
+Successful DBS `NETS Scan & Pay` confirmations with an explicit amount, source account and recipient are outgoing expenses with `channel: nets`. Their supported `DD Mon HH:mm SGT` timestamp has no year, so email receipt time is used and labelled unless an explicit payment year is supplied. Conflicting dates/times and unsuccessful confirmations stay in review. Numeric HTML entities and copied single-column field tables are normalized before parsing.
+
+The historical route ID `physical_card` groups generic card and NETS purchases for compatibility. It does not prove a physical card was used. Generic card confirmations keep `channel: unknown`; the UI labels them as card payments with an unknown channel. A matching Wallet event may describe the same purchase, subject to the existing strict duplicate rules.
+
 ## Private browser APIs
 
 - `POST /api/auth/register/options` with `{invite}`, then `/verify` with `{response}`: consume a valid one-time invitation and register a passkey. No public sign-up.

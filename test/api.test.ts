@@ -9,6 +9,7 @@ import {
   completedCard,
   receivedPayNow,
   sentPayNow,
+  netsScanPay,
 } from "./fixtures/dbs-email";
 
 /** Run real schema and SQL against SQLite; only D1's transport is adapted. */
@@ -431,6 +432,29 @@ test("DBS structured synthetic alerts persist the right counterparty, time and f
   assert.equal(outgoing.flow, "expense");
   assert.equal(outgoing.timeBasis, "email");
   assert.equal(outgoing.instrumentId, "card-1");
+  assert.equal(data.evidence.length, 0);
+});
+test("NETS intake persists an account expense once, without matching a Wallet purchase", async () => {
+  const f = await fixture();
+  const payload = { ...email("gmail:nets"), body: netsScanPay };
+  // Equal amount/merchant alone cannot merge receipt-time NETS with Wallet.
+  await f.intake({ ...wallet(), amount: "2.40", merchant: "TEST COFFEE SHOP" });
+  const response = await f.intake(payload, gmailToken);
+  assert.equal(response.status, 201);
+  assert.equal(((await response.json()) as any).outcome, "parsed");
+  const retry = await f.intake(payload, gmailToken);
+  assert.equal(retry.status, 200);
+  assert.equal(((await retry.json()) as any).duplicate, true);
+  const data = (await f.call("/tracker").then((r) => r.json())) as any;
+  assert.equal(data.transactions.length, 2);
+  const nets = data.transactions.find((t: any) => t.source === "bank_email");
+  assert.equal(nets.channel, "nets");
+  assert.equal(nets.direction, "out");
+  assert.equal(nets.flow, "expense");
+  assert.equal(nets.amountMinor, 240);
+  assert.equal(nets.instrumentId, "card-1");
+  assert.equal(nets.timeBasis, "email");
+  assert.equal(nets.occurredAt, payload.emailReceivedAt);
   assert.equal(data.evidence.length, 0);
 });
 test("excluded charges and ambiguous mail retain health events without transactions", async () => {

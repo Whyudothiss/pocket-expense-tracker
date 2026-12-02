@@ -85,9 +85,9 @@ export const COVERAGE_ROUTES = [
   },
   {
     id: "physical_card",
-    name: "Card / NETS purchases",
+    name: "Card payments / NETS",
     source: "bank_email",
-    note: "Candidate email parser. Card-tap versus NETS may be unknown in the alert.",
+    note: "NETS is identified when explicit. A generic card alert does not establish physical-card versus Apple Pay use.",
   },
   {
     id: "online_card",

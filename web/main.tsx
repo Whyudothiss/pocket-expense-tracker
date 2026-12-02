@@ -510,7 +510,9 @@ function App() {
                   {t.channel === "apple_pay"
                     ? "Apple Pay"
                     : t.channel === "unknown"
-                      ? "Bank alert"
+                      ? ["physical_card", "online_card"].includes(t.route)
+                        ? "Card payment (channel unknown)"
+                        : "Bank alert"
                       : t.channel === "paynow"
                         ? "PayNow"
                         : t.channel === "paylah"

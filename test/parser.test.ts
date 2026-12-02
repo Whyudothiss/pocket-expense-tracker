@@ -6,6 +6,7 @@ import {
   completedCard,
   receivedPayNow,
   sentPayNow,
+  netsScanPay,
 } from "./fixtures/dbs-email";
 
 // All messages below are SYNTHETIC grammars, not captured bank emails.
@@ -89,6 +90,7 @@ test("DBS completed-card layout uses the recipient and Singapore payment time", 
   assert.equal(r.transaction.direction, "out");
   assert.equal(r.transaction.flow, "expense");
   assert.equal(r.transaction.route, "physical_card");
+  assert.equal(r.transaction.channel, "unknown");
   assert.equal(r.transaction.merchant, "TEST TICKET SHOP");
   assert.equal(r.transaction.amountMinor, 4250);
   assert.equal(r.transaction.currency, "SGD");
@@ -129,6 +131,90 @@ test("DBS outgoing PayNow confirmations without a year keep email time", () => {
   assert.equal(r.transaction.last4, "1234");
   assert.equal(r.transaction.timeBasis, "email");
   assert.equal(r.transaction.occurredAt, "2026-11-28T04:00:00.000Z");
+});
+test("successful NETS Scan & Pay parses plain text, HTML and copied table fields", () => {
+  for (const body of [
+    netsScanPay,
+    netsScanPay.replace("S$2.40", "S$6.80"),
+    netsScanPay.replace("SGT was successful", "SGT was\nsuccessful"),
+    netsScanPay
+      .replace("&", "&amp;")
+      .replace(
+        /^(Date & Time|Amount|From|To): (.*)$/gm,
+        "<tr><td><b>$1:</b></td><td>$2</td></tr>",
+      ),
+    netsScanPay
+      .replace(
+        /^((?:Date & Time|Amount|From|To):) (.*)$/gm,
+        "| **$1&#x20;**$2 |",
+      )
+      .replace("S$", "&#x53;$")
+      .replace("**28 Nov", "**&#x32;8 Nov")
+      .replace("**DBS", "**&#68;BS")
+      .replaceAll("\n", "\\\n"),
+    netsScanPay.replace(/^Date & Time:.*\n/m, ""),
+  ]) {
+    const result = email(body);
+    assert.equal(result.outcome, "parsed");
+    if (result.outcome !== "parsed") continue;
+    assert.equal(result.transaction.direction, "out");
+    assert.equal(result.transaction.flow, "expense");
+    assert.equal(result.transaction.route, "physical_card");
+    assert.equal(result.transaction.channel, "nets");
+    assert.equal(result.transaction.merchant, "TEST COFFEE SHOP");
+    assert.equal(result.transaction.currency, "SGD");
+    assert.equal(
+      result.transaction.amountMinor,
+      body.includes("6.80") ? 680 : 240,
+    );
+    assert.equal(result.transaction.last4, "1234");
+    assert.equal(result.transaction.timeBasis, "email");
+    assert.equal(result.transaction.occurredAt, "2026-11-28T04:00:00.000Z");
+  }
+});
+test("NETS uses an explicit payment year and never infers a year from receipt", () => {
+  const withYear = email(netsScanPay.replaceAll("28 Nov", "28 Nov 2026"));
+  assert.equal(withYear.outcome, "parsed");
+  if (withYear.outcome === "parsed") {
+    assert.equal(withYear.transaction.timeBasis, "payment");
+    assert.equal(withYear.transaction.occurredAt, "2026-11-28T04:25:00.000Z");
+  }
+  const delayed = parseEmail({
+    body: netsScanPay.replaceAll("28 Nov", "31 Dec"),
+    subject: "NETS alert",
+    provider: "dbs",
+    receivedAt: "2027-01-01T01:00:00+08:00",
+  });
+  assert.equal(delayed.outcome, "parsed");
+  if (delayed.outcome === "parsed") {
+    assert.equal(delayed.transaction.timeBasis, "email");
+    assert.equal(delayed.transaction.occurredAt, "2026-12-31T17:00:00.000Z");
+  }
+});
+test("NETS incomplete payments, invalid or conflicting dates, and ambiguous amounts need review", () => {
+  for (const body of [
+    netsScanPay.replace("was successful", "was unsuccessful"),
+    netsScanPay.replace("was successful", "is pending approval"),
+    netsScanPay.replace("was successful", "was requested"),
+    netsScanPay.replace(/^From:.*\n/m, ""),
+    netsScanPay.replace(/^To:.*\n/m, ""),
+    netsScanPay.replace("TEST COFFEE SHOP", "Your account ending 5678"),
+    netsScanPay.replaceAll("28 Nov", "31 Nov"),
+    netsScanPay.replaceAll("12:25", "25:25"),
+    netsScanPay.replace("Date & Time: 28 Nov", "Date & Time: 27 Nov"),
+    netsScanPay.replace(
+      "Date & Time: 28 Nov 12:25",
+      "Date & Time: 28 Nov 12:26",
+    ),
+    netsScanPay
+      .replaceAll("28 Nov", "28 Nov 2026")
+      .replace("Date & Time: 28 Nov 2026", "Date & Time: 28 Nov 2025"),
+    netsScanPay.replaceAll("SGT", "EST"),
+    netsScanPay.replace("S$2.40", "$2.40"),
+    netsScanPay + "\nFee: SGD 1.00",
+    netsScanPay + "\nYou have received SGD 2.40.",
+  ])
+    assert.equal(email(body).outcome, "review", body);
 });
 test("DBS structured alerts keep incomplete, conflicting and invalid data for review", () => {
   for (const body of [

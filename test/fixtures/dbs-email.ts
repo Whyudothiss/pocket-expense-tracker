@@ -1,4 +1,17 @@
 // SYNTHETIC fixtures based on reported layouts. No real bank data or verification.
+export const netsScanPay = `Transaction Ref: 111144445555
+Dear Customer,
+
+Your NETS Scan & Pay transaction on 28 Nov 12:25 SGT was successful.
+Date & Time: 28 Nov 12:25 SGT
+Amount: S$2.40
+From: DBS/POSB Account ending 1234
+To: TEST COFFEE SHOP
+
+If unauthorised, call DBS hotline. To view transaction, please login to Digibank.
+Thank you for banking with us.
+DBS Bank Ltd`;
+
 export const completedCard = `Transaction Ref: 111122223333
 Dear Sir / Madam,
 

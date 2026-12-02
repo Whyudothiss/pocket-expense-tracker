@@ -31,6 +31,12 @@ export function validTimestamp(value: unknown): value is string {
 }
 function text(input: string): string {
   return input
+    .replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (match, hex, decimal) => {
+      const point = Number.parseInt(hex ?? decimal, hex ? 16 : 10);
+      return point > 0 && point <= 0x10ffff
+        ? String.fromCodePoint(point)
+        : match;
+    })
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
     .replace(/<(?:br|\/p|\/div|\/tr)[^>]*>/gi, "\n")
@@ -40,9 +46,13 @@ function text(input: string): string {
     .replace(/\r/g, "")
     .replace(/[\u00a0\u202f]/g, " ")
     .replace(/\\[ \t]*(?=\n|$)/g, "")
-    .replace(/^([ \t]*)\*{1,2}[ \t]*([^*\n]+:)\*{1,2}/gm, "$1$2")
+    .replace(/^[ \t]*\|[ \t]*(.*?)[ \t]*\|[ \t]*$/gm, "$1")
+    .replace(/^([ \t]*)\*{1,2}[ \t]*([^*\n]+:)[ \t]*\*{1,2}/gm, "$1$2")
     .trim();
 }
+
+const netsScanPayPattern =
+  /\byour NETS Scan\s*&\s*Pay transaction on (\d{1,2}) ([A-Za-z]{3})(?: (\d{4}))? (\d{2}):(\d{2}) SGT was successful\./i;
 
 function emailPaymentTime(main: string): string | undefined {
   const iso = main.match(
@@ -56,8 +66,12 @@ function emailPaymentTime(main: string): string | undefined {
   const inline = main.match(
     /\bon (\d{1,2} [A-Za-z]{3} \d{4} \d{2}:\d{2} [A-Za-z]+)\b/i,
   );
-  if (!labelled && !inline) return undefined;
-  const parts = (labelled?.[1] ?? inline![1])
+  const netsDate = main.replace(/\s+/g, " ").match(netsScanPayPattern);
+  const netsTime = netsDate
+    ? `${netsDate[1]} ${netsDate[2]} ${netsDate[3] ? netsDate[3] + " " : ""}${netsDate[4]}:${netsDate[5]} SGT`
+    : undefined;
+  if (!labelled && !inline && !netsTime) return undefined;
+  const parts = (labelled?.[1] ?? inline?.[1] ?? netsTime!)
     .trim()
     .match(
       /^(\d{1,2}) ([A-Za-z]{3})(?: (\d{4}))? (\d{2}):(\d{2}) (?:\(SGT\)|SGT)\.?$/i,
@@ -73,7 +87,8 @@ function emailPaymentTime(main: string): string | undefined {
   // This layout omits the year from Date & Time, but states it in the request date.
   // Never infer it from email receipt (which may be delayed across New Year).
   const year =
-    explicitYear ?? (requestDate ? `20${requestDate[3]}` : paynowDate?.[3]);
+    explicitYear ??
+    (requestDate ? `20${requestDate[3]}` : (paynowDate?.[3] ?? netsDate?.[3]));
   const monthIndex =
     [
       "jan",
@@ -90,7 +105,7 @@ function emailPaymentTime(main: string): string | undefined {
       "dec",
     ].indexOf(month.toLowerCase()) + 1;
   if (
-    (!year && !paynowDate) ||
+    (!year && !paynowDate && !netsDate) ||
     !monthIndex ||
     Number(hour) > 23 ||
     Number(minute) > 59
@@ -110,7 +125,16 @@ function emailPaymentTime(main: string): string | undefined {
       (paynowDate[3] && paynowDate[3] !== year))
   )
     throw new Error("Conflicting transaction dates.");
-  // Yearless PayNow confirmations retain email time. A leap year only checks
+  if (
+    netsDate &&
+    (Number(netsDate[1]) !== Number(day) ||
+      netsDate[2].toLowerCase() !== month.toLowerCase() ||
+      (netsDate[3] && netsDate[3] !== year) ||
+      netsDate[4] !== hour ||
+      netsDate[5] !== minute)
+  )
+    throw new Error("Conflicting NETS transaction times.");
+  // Yearless PayNow/NETS confirmations retain email time. A leap year only checks
   // the partial calendar date here; it is never emitted as the payment year.
   const stamp = `${year ?? "2000"}-${String(monthIndex).padStart(2, "0")}-${day.padStart(2, "0")}T${hour}:${minute}:00+08:00`;
   if (!validTimestamp(stamp)) throw new Error("Invalid Singapore timestamp.");
@@ -236,9 +260,16 @@ export function parseEmail(input: EmailInput): ParseResult {
       summary,
     ) &&
     /(?:^|\n)\s*From:[^\n]*\bending\s+\d{4}\s*(?:\n|$)/i.test(main);
+  const completedNets =
+    netsScanPayPattern.test(summary) &&
+    /(?:^|\n)\s*From:\s*(?:DBS\s*\/\s*POSB|DBS|POSB)\s+Account ending(?: in)?\s*\d{4}\s*(?:\n|$)/i.test(
+      main,
+    ) &&
+    /(?:^|\n)\s*To:[ \t]*\S/i.test(main);
   const outgoing =
     completedCard ||
     completedPayNow ||
+    completedNets ||
     /(?:you (?:have )?(?:sent|paid|transferred)|(?:amount|funds|payment|transfer).{0,35}(?:sent|debited)|debited from your|(?:purchase|transaction) (?:of|for)|card.{0,30}(?:used|charged)|payment (?:of|to))/i.test(
       main + "\n" + input.subject,
     );
@@ -328,7 +359,7 @@ export function parseEmail(input: EmailInput): ParseResult {
         route,
         channel: applePayRefund
           ? "apple_pay"
-          : /\bNETS\b/.test(all)
+          : /\bNETS\b/i.test(all)
             ? "nets"
             : route.startsWith("paynow")
               ? "paynow"
