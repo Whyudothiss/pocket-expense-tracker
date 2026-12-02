@@ -68,7 +68,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
           .bind(user.id)
           .all(),
         env.DB.prepare(
-          "SELECT id,source,outcome,message,received_at,route,transaction_id FROM events WHERE owner_id=? ORDER BY received_at DESC LIMIT 100",
+          "SELECT id,source,outcome,message,received_at,route,transaction_id FROM event_results WHERE owner_id=? ORDER BY received_at DESC LIMIT 100",
         )
           .bind(user.id)
           .all(),
@@ -263,7 +263,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
         "Provide an actual test event, evidence reference, date and real-test confirmation.",
       );
     const event = await env.DB.prepare(
-      "SELECT e.*,t.original_json FROM events e JOIN transactions t ON t.id=e.transaction_id WHERE e.id=? AND e.owner_id=? AND e.outcome='parsed'",
+      "SELECT e.*,t.original_json FROM event_results e JOIN transactions t ON t.id=e.transaction_id WHERE e.id=? AND e.owner_id=? AND e.outcome='parsed'",
     )
       .bind(input.eventId, user.id)
       .first<{ source: string; route: string; original_json: string }>();
@@ -324,7 +324,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
   const eventMatch = path.match(/^\/api\/events\/([a-f0-9]{64})$/);
   if (eventMatch && request.method === "GET") {
     const event = await env.DB.prepare(
-      "SELECT id,evidence_json,outcome,message FROM events WHERE id=? AND owner_id=?",
+      "SELECT id,evidence_json,outcome,message FROM event_results WHERE id=? AND owner_id=?",
     )
       .bind(eventMatch[1], user.id)
       .first();

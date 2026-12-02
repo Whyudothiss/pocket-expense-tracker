@@ -5,6 +5,14 @@ import { DatabaseSync } from "node:sqlite";
 import worker from "../worker/index";
 import { digest, newSession, type Env } from "../worker/auth";
 import { SESSION_IDLE_MS, SESSION_MAX_MS } from "../shared/session";
+import { canonical } from "../worker/store";
+import { redactEvidence } from "../shared/parser";
+import {
+  planEmailRecovery,
+  recoveryInsertSql,
+  recoverySnapshotSql,
+  parseD1Results,
+} from "../scripts/email-recovery";
 import {
   completedCard,
   receivedPayNow,
@@ -59,6 +67,12 @@ async function fixture() {
   db.sqlite.exec(
     await readFile(
       new URL("../migrations/0002_session_activity.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.sqlite.exec(
+    await readFile(
+      new URL("../migrations/0003_email_reprocessing.sql", import.meta.url),
       "utf8",
     ),
   );
@@ -143,6 +157,197 @@ const email = (id = "gmail:sample") => ({
   subject: "Transaction alert",
   body: "You have sent SGD 25.00 to TEST PERSON via PayNow.",
   emailReceivedAt: new Date(Date.now() - 60000).toISOString(),
+});
+
+async function historicalReview(
+  f: Awaited<ReturnType<typeof fixture>>,
+  payload: ReturnType<typeof email>,
+) {
+  const id = await digest(`event/me/bank_email/${payload.eventId}`);
+  await f.db
+    .prepare(
+      "INSERT INTO events(id,owner_id,token_id,source,external_id,payload_hash,evidence_json,received_at,outcome,message) VALUES(?,'me','gmail','bank_email',?,?,?,?, 'review','Historical parser did not recognize this layout.')",
+    )
+    .bind(
+      id,
+      payload.eventId,
+      await digest(canonical(payload)),
+      redactEvidence(payload),
+      new Date().toISOString(),
+    )
+    .run();
+  return id;
+}
+function recoverySnapshot(f: Awaited<ReturnType<typeof fixture>>) {
+  const [events, instruments, transactions, rules] = recoverySnapshotSql
+    .split(";")
+    .filter((s) => s.trim())
+    .map((s) => f.db.sqlite.prepare(s).all());
+  return { events, instruments, transactions, rules } as any;
+}
+
+test("recovery recognizes Wrangler import success after progress lines and rejects failures", () => {
+  const result = [
+    { success: true, results: [{ "Total queries executed": 1 }] },
+  ];
+  assert.deepEqual(parseD1Results(JSON.stringify(result)), result);
+  assert.deepEqual(
+    parseD1Results(
+      "🌀 Starting import...\n🌀 Processed 1 queries.\n" +
+        JSON.stringify(result),
+    ),
+    result,
+  );
+  for (const output of [
+    "[]",
+    '{"error":"failed"}',
+    '[{"success":false,"results":[]}]',
+    "progress only",
+    JSON.stringify(result) + "\nfailed",
+  ])
+    assert.throws(() => parseD1Results(output));
+});
+
+test("audited recovery preserves source evidence, resolves UI/retries, and is idempotent", async () => {
+  const f = await fixture();
+  const cardPayload = {
+    ...email("gmail:historical-card"),
+    body: completedCard,
+  };
+  const cardId = await historicalReview(f, cardPayload);
+  const netsId = await historicalReview(f, {
+    ...email("gmail:historical-nets"),
+    body: netsScanPay,
+  });
+  const before = f.db.sqlite.prepare("SELECT * FROM events ORDER BY id").all();
+  const plan = planEmailRecovery(recoverySnapshot(f), [cardId, netsId]);
+  assert.equal(
+    f.db.sqlite.prepare("SELECT COUNT(*) AS n FROM transactions").get()!.n,
+    0,
+  );
+  f.db.sqlite.exec(recoveryInsertSql(plan, new Date().toISOString())!);
+  assert.deepEqual(
+    f.db.sqlite.prepare("SELECT * FROM events ORDER BY id").all(),
+    before,
+  );
+  const tracker = (await f.call("/tracker").then((r) => r.json())) as any;
+  assert.equal(tracker.transactions.length, 2);
+  assert.ok(
+    tracker.events.every(
+      (e: any) => e.outcome === "parsed" && e.transaction_id,
+    ),
+  );
+  assert.equal(tracker.evidence.length, 0);
+  const details = (await f
+    .call(`/events/${cardId}`)
+    .then((r) => r.json())) as any;
+  assert.equal(details.outcome, "parsed");
+  assert.equal(
+    details.evidence_json,
+    before.find((e: any) => e.id === cardId)!.evidence_json,
+  );
+  const retry = await f.intake(cardPayload, gmailToken);
+  assert.equal(retry.status, 200);
+  const retried = (await retry.json()) as any;
+  assert.equal(retried.outcome, "parsed");
+  assert.equal(retried.transactionId, plan[0].transaction.id);
+  assert.equal(
+    (
+      await f.intake({
+        ...wallet("wallet:recovered-pair"),
+        amount: "42.50",
+        merchant: "TEST TICKET SHOP",
+        occurredAt: "2026-11-28T04:18:00.000Z",
+      })
+    ).status,
+    201,
+  );
+  assert.equal(
+    f.db.sqlite.prepare("SELECT COUNT(*) AS n FROM transactions").get()!.n,
+    2,
+  );
+  assert.equal(
+    recoveryInsertSql(
+      planEmailRecovery(recoverySnapshot(f), [cardId, netsId]),
+      new Date().toISOString(),
+    ),
+    null,
+  );
+  assert.throws(
+    () => f.db.sqlite.exec("UPDATE event_reprocessings SET message='changed'"),
+    /immutable/,
+  );
+  assert.throws(
+    () => f.db.sqlite.exec("DELETE FROM event_reprocessings"),
+    /immutable/,
+  );
+  assert.throws(
+    () => f.db.sqlite.exec("UPDATE events SET outcome='parsed'"),
+    /immutable/,
+  );
+  const forbidden = await f.call(`/events/${cardId}`, "GET", undefined, {
+    Cookie: `expense_session=${otherSession}`,
+  });
+  assert.equal(forbidden.status, 404);
+});
+
+test("recovery aborts atomically on owner mismatch and catches overlaps arriving after preview", async () => {
+  const f = await fixture();
+  const cardId = await historicalReview(f, {
+    ...email("gmail:atomic-card"),
+    body: completedCard,
+  });
+  const netsId = await historicalReview(f, {
+    ...email("gmail:atomic-nets"),
+    body: netsScanPay,
+  });
+  const plan = planEmailRecovery(recoverySnapshot(f), [cardId, netsId]);
+  const invalid = structuredClone(plan);
+  invalid[1].transaction.ownerId = "partner";
+  assert.throws(
+    () =>
+      f.db.sqlite.exec(recoveryInsertSql(invalid, new Date().toISOString())!),
+    /original bank-email review/,
+  );
+  assert.equal(
+    f.db.sqlite.prepare("SELECT COUNT(*) AS n FROM transactions").get()!.n,
+    0,
+  );
+  assert.equal(
+    f.db.sqlite.prepare("SELECT COUNT(*) AS n FROM event_reprocessings").get()!
+      .n,
+    0,
+  );
+  await f.intake({
+    ...wallet(),
+    amount: "2.40",
+    merchant: "ANOTHER WALLET MERCHANT",
+  });
+  assert.throws(
+    () => f.db.sqlite.exec(recoveryInsertSql(plan, new Date().toISOString())!),
+    /overlaps/,
+  );
+  assert.equal(
+    f.db.sqlite.prepare("SELECT COUNT(*) AS n FROM transactions").get()!.n,
+    1,
+  );
+  assert.equal(
+    f.db.sqlite.prepare("SELECT COUNT(*) AS n FROM event_reprocessings").get()!
+      .n,
+    0,
+  );
+  assert.throws(
+    () => planEmailRecovery(recoverySnapshot(f), [cardId, netsId]),
+    /overlaps/,
+  );
+  assert.throws(
+    () => planEmailRecovery(recoverySnapshot(f), [cardId, cardId]),
+    /exactly once/,
+  );
+  assert.throws(
+    () => planEmailRecovery(recoverySnapshot(f), ["f".repeat(64)]),
+    /missing or ambiguous/,
+  );
 });
 
 test("private APIs require authentication; intake token cannot read spending", async () => {
