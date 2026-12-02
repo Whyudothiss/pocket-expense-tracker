@@ -11,6 +11,7 @@
     "setup": "node scripts/setup.mjs",
     "coverage": "node scripts/coverage.mjs",
     "parse:email": "node --import tsx scripts/parse-email.ts",
+    "reprocess:email": "node --import tsx scripts/reprocess-email.ts",
     "dev": "npm run build && wrangler dev --port 8787 --var APP_ORIGIN:http://localhost:8787",
     "build": "tsc --noEmit && vite build",
     "db:migrate": "wrangler d1 migrations apply DB --local",

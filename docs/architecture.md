@@ -24,6 +24,8 @@ The adapter schedules a poll every minute and searches from its last completed s
 
 Original redacted evidence and normalized source records are immutable. Edits are stored separately as overrides. Security messages retain no subject or body. General request logging is disabled in the configuration template.
 
+Explicit email recovery adds an immutable `event_reprocessings` audit link and a transaction; the original review event is retained unchanged. The `event_results` view resolves recovered outcomes for intake retries, health, debugging and coverage eligibility. Recovery never creates coverage evidence. A single insert and its validation trigger make the selected batch atomic; existing transaction overlaps abort it. The operator CLI defaults to preview and requires explicit event IDs plus `--apply` to write. Apply migration `0003_email_reprocessing.sql` before deploying code that reads this view.
+
 Cross-source deduplication requires the same mapped instrument, amount, currency, merchant and identical explicit payment timestamp, with a unique unpaired candidate. Matching uses original records even after edits. Receipt time is not fabricated into payment time. Uncertain matches stay visible as possible duplicates.
 
 ## Coverage and money
@@ -42,4 +44,4 @@ The public shell and fictional sample preview contain no real financial data. Pr
 
 ## Current limits
 
-The UI loads the latest 5,000 transactions and 100 intake summaries. Intake health shows last-event timestamps, not a polling heartbeat. Unknown email formats require parser maintenance. Existing acknowledged review events are not automatically reprocessed by a parser update. Free tiers and upstream delivery do not guarantee continuous capture.
+The UI loads the latest 5,000 transactions and 100 intake summaries. Intake health shows last-event timestamps, not a polling heartbeat. Unknown email formats require parser maintenance. Existing acknowledged review events are not automatically reprocessed by a parser update. An operator can preview selected bank-email review events with `npm run reprocess:email -- --remote EVENT_ID...`; after approval, the same command with `--apply` records audited recovery. Already recovered IDs are skipped. Free tiers and upstream delivery do not guarantee continuous capture.

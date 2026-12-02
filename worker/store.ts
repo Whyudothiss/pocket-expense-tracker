@@ -104,7 +104,7 @@ async function ingestOwned(
     );
   const hash = await digest(canonical(input));
   const existing = await env.DB.prepare(
-    "SELECT payload_hash,outcome,message,transaction_id FROM events WHERE owner_id=? AND source=? AND external_id=?",
+    "SELECT payload_hash,outcome,message,transaction_id FROM event_results WHERE owner_id=? AND source=? AND external_id=?",
   )
     .bind(token.owner_id, token.source, input.eventId)
     .first<{
@@ -252,7 +252,7 @@ async function ingestOwned(
     );
     if (candidates.length === 1) {
       const paired = await env.DB.prepare(
-        "SELECT id FROM events WHERE transaction_id=? AND source=?",
+        "SELECT id FROM event_results WHERE transaction_id=? AND source=?",
       )
         .bind(candidates[0].id, token.source)
         .first();
@@ -323,7 +323,7 @@ async function ingestOwned(
   );
   await env.DB.batch(statements);
   const saved = await env.DB.prepare(
-    "SELECT payload_hash,outcome,transaction_id FROM events WHERE id=?",
+    "SELECT payload_hash,outcome,transaction_id FROM event_results WHERE id=?",
   )
     .bind(eventId)
     .first<{
