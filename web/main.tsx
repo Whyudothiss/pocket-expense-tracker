@@ -29,6 +29,8 @@ import { Overview } from "./overview";
 import { useDialogMotion, usePageMotion } from "./motion";
 import { categoryColours } from "./design";
 import "./slate.css";
+import { BudgetEditor } from "./budgets";
+import type { CategoryBudget, MonthlyBudget } from "../shared/budgets";
 
 interface Tracker {
   user: { id: string; label: string };
@@ -37,7 +39,8 @@ interface Tracker {
   tokens: IntakeToken[];
   events: HealthEvent[];
   evidence: CoverageEvidence[];
-  budgets: { month: string; category: Category; amount_minor: number }[];
+  budgets: CategoryBudget[];
+  monthlyBudgets: MonthlyBudget[];
   truncated?: boolean;
 }
 type Page = "Overview" | "Transactions" | "Connections" | "Coverage";
@@ -164,6 +167,9 @@ function sampleData(): Tracker {
     tokens: [],
     events: [],
     evidence: [],
+    monthlyBudgets: [
+      { month: singaporeMonth(current.toISOString()), amount_minor: 150000 },
+    ],
     budgets: [
       {
         month: singaporeMonth(current.toISOString()),
@@ -468,7 +474,8 @@ function App() {
       ["expense", "refund"].includes(t.flow),
   ).length;
   const budgets = data.budgets.filter((b) => b.month === month);
-  const totalBudget = budgets.reduce((sum, b) => sum + b.amount_minor, 0);
+  const totalBudget =
+    data.monthlyBudgets.find((b) => b.month === month)?.amount_minor ?? null;
   const reviewCount = data.events.filter((e) => e.outcome === "review").length;
   const list = (items: Transaction[], filtered = false) =>
     items.length ? (
@@ -742,6 +749,7 @@ function App() {
                 transactions={monthly}
                 month={month}
                 budget={totalBudget}
+                categoryBudgets={budgets}
                 editBudget={() => open("budget")}
                 viewTransactions={() => setPage("Transactions")}
                 recentActivity={list(
@@ -1180,7 +1188,7 @@ function App() {
               : dialog === "token"
                 ? "Connect an automatic source"
                 : dialog === "budget"
-                  ? "A budget with breathing room"
+                  ? "Monthly budget"
                   : dialog === "verify"
                     ? "Record a real route test"
                     : "A little setup. Less everyday work."
@@ -1301,70 +1309,21 @@ function App() {
             </form>
           )}
           {dialog === "budget" && (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const f = new FormData(e.currentTarget);
-                try {
-                  const amount = String(f.get("amount"));
-                  if (
-                    await mutate("/budgets", "PUT", {
-                      month,
-                      category: f.get("category"),
-                      amountMinor: /^0(?:\.0{1,2})?$/.test(amount)
-                        ? 0
-                        : toMinor(amount, "SGD"),
-                    })
-                  )
-                    setDialog(null);
-                } catch (err) {
-                  setError((err as Error).message);
+            <BudgetEditor
+              key={month}
+              month={month}
+              totals={data.monthlyBudgets}
+              categories={data.budgets}
+              changeMonth={setMonth}
+              save={async (plan) => {
+                const saved = await mutate("/budgets", "PUT", plan);
+                if (saved) {
+                  setDialog(null);
+                  setNotice("Monthly budget saved.");
                 }
+                return saved;
               }}
-            >
-              <p className="modal-intro">
-                Set a monthly SGD budget by category. Transfers stay outside
-                spending totals.
-              </p>
-              <label>
-                Month
-                <input
-                  type="month"
-                  value={month}
-                  onChange={(e) => setMonth(e.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                Category
-                <select name="category">
-                  {CATEGORIES.filter((c) => c !== "Income").map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Budget in SGD
-                <input
-                  name="amount"
-                  inputMode="decimal"
-                  placeholder="400.00"
-                  required
-                />
-              </label>
-              <small>Save 0 to clear a category’s budget for this month.</small>
-              {budgets.length > 0 && (
-                <div className="budget-list">
-                  {budgets.map((b) => (
-                    <div key={b.category}>
-                      <span>{b.category}</span>
-                      <strong>{money(b.amount_minor)}</strong>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <button className="primary wide">Save category budget</button>
-            </form>
+            />
           )}
           {dialog === "verify" && (
             <form

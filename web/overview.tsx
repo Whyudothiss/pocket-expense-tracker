@@ -7,6 +7,8 @@ import {
 } from "react";
 import type { Transaction } from "../shared/model";
 import { money } from "../shared/money";
+import type { CategoryBudget } from "../shared/budgets";
+import { BudgetProgress } from "./budgets";
 import { categoryColours } from "./design";
 import { Icon } from "./icons";
 import { AnimatedMoney, useReveal } from "./motion";
@@ -20,13 +22,15 @@ export function Overview({
   transactions,
   month,
   budget,
+  categoryBudgets,
   editBudget,
   viewTransactions,
   recentActivity,
 }: {
   transactions: Transaction[];
   month: string;
-  budget: number;
+  budget: number | null;
+  categoryBudgets: CategoryBudget[];
   editBudget: () => void;
   viewTransactions: () => void;
   recentActivity: ReactNode;
@@ -53,7 +57,9 @@ export function Overview({
     summary.spent > 0 && summary.categories.every((c) => c.amount >= 0);
   let offset = 0;
   const budgetPercent =
-    budget > 0 ? Math.min(100, Math.max(0, (summary.spent / budget) * 100)) : 0;
+    budget !== null && budget > 0
+      ? Math.min(100, Math.max(0, (summary.spent / budget) * 100))
+      : 0;
   const tone = (category: keyof typeof categoryColours) =>
     ({ "--category-colour": categoryColours[category] }) as CSSProperties;
   return (
@@ -79,9 +85,10 @@ export function Overview({
           <div className="slate-budget">
             <div>
               <span>
-                {budget ? (
+                {budget !== null ? (
                   <>
-                    <b>{money(Math.max(0, budget - summary.spent))}</b> left
+                    <b>{money(Math.abs(budget - summary.spent))}</b>{" "}
+                    {summary.spent > budget ? "over budget" : "left to spend"}
                   </>
                 ) : (
                   "Monthly budget"
@@ -90,13 +97,15 @@ export function Overview({
               <button
                 type="button"
                 onClick={editBudget}
-                aria-label={budget ? "Edit budgets" : "Set a budget"}
+                aria-label={
+                  budget !== null ? "Edit monthly budget" : "Set a budget"
+                }
               >
-                {budget ? `of ${money(budget)}` : "Set a budget"}
+                {budget !== null ? `of ${money(budget)}` : "Set a budget"}
                 <Icon name="arrow" size={13} />
               </button>
             </div>
-            {budget > 0 && (
+            {budget !== null && budget > 0 && (
               <div
                 className="slate-track"
                 role="meter"
@@ -170,6 +179,11 @@ export function Overview({
           )}
         </section>
       </div>
+      <BudgetProgress
+        budgets={categoryBudgets}
+        spending={summary.categories}
+        edit={editBudget}
+      />
       <section className="panel slate-categories">
         <h2>Where it went</h2>
         {summary.categories.length > 0 ? (

@@ -10,13 +10,9 @@ import {
   type Env,
 } from "./auth";
 import { effective, ingest, transactions, validateEdits } from "./store";
-import {
-  CATEGORIES,
-  COVERAGE_ROUTES,
-  type Category,
-  type Transaction,
-} from "../shared/model";
+import { COVERAGE_ROUTES, type Transaction } from "../shared/model";
 import { validTimestamp } from "../shared/parser";
+import { validateBudgetPlan } from "../shared/budgets";
 
 async function handle(request: Request, env: Env): Promise<Response> {
   const path = new URL(request.url).pathname;
@@ -54,35 +50,47 @@ async function handle(request: Request, env: Env): Promise<Response> {
   const { user, session } = await requireSession(request, env);
   if (!["GET", "HEAD"].includes(request.method)) sameOrigin(request, env);
   if (path === "/api/tracker" && request.method === "GET") {
-    const [items, instruments, tokens, events, evidence, budgets] =
-      await Promise.all([
-        transactions(env, user.id),
-        env.DB.prepare(
-          "SELECT id,label,provider,last4 FROM instruments WHERE owner_id=? ORDER BY label",
-        )
-          .bind(user.id)
-          .all(),
-        env.DB.prepare(
-          "SELECT id,label,source,instrument_id,created_at,revoked_at,last_seen_at,last_message FROM tokens WHERE owner_id=? ORDER BY created_at DESC",
-        )
-          .bind(user.id)
-          .all(),
-        env.DB.prepare(
-          "SELECT id,source,outcome,message,received_at,route,transaction_id FROM event_results WHERE owner_id=? ORDER BY received_at DESC LIMIT 100",
-        )
-          .bind(user.id)
-          .all(),
-        env.DB.prepare(
-          "SELECT id,instrument_id,route,source,kind,reference,tested_at,notes FROM coverage_evidence WHERE owner_id=? ORDER BY created_at DESC",
-        )
-          .bind(user.id)
-          .all(),
-        env.DB.prepare(
-          "SELECT month,category,amount_minor FROM budgets WHERE owner_id=?",
-        )
-          .bind(user.id)
-          .all(),
-      ]);
+    const [
+      items,
+      instruments,
+      tokens,
+      events,
+      evidence,
+      budgets,
+      monthlyBudgets,
+    ] = await Promise.all([
+      transactions(env, user.id),
+      env.DB.prepare(
+        "SELECT id,label,provider,last4 FROM instruments WHERE owner_id=? ORDER BY label",
+      )
+        .bind(user.id)
+        .all(),
+      env.DB.prepare(
+        "SELECT id,label,source,instrument_id,created_at,revoked_at,last_seen_at,last_message FROM tokens WHERE owner_id=? ORDER BY created_at DESC",
+      )
+        .bind(user.id)
+        .all(),
+      env.DB.prepare(
+        "SELECT id,source,outcome,message,received_at,route,transaction_id FROM event_results WHERE owner_id=? ORDER BY received_at DESC LIMIT 100",
+      )
+        .bind(user.id)
+        .all(),
+      env.DB.prepare(
+        "SELECT id,instrument_id,route,source,kind,reference,tested_at,notes FROM coverage_evidence WHERE owner_id=? ORDER BY created_at DESC",
+      )
+        .bind(user.id)
+        .all(),
+      env.DB.prepare(
+        "SELECT month,category,amount_minor FROM budgets WHERE owner_id=?",
+      )
+        .bind(user.id)
+        .all(),
+      env.DB.prepare(
+        "SELECT month,amount_minor FROM monthly_budgets WHERE owner_id=?",
+      )
+        .bind(user.id)
+        .all(),
+    ]);
     return json({
       user,
       session,
@@ -92,6 +100,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       events: events.results,
       evidence: evidence.results,
       budgets: budgets.results,
+      monthlyBudgets: monthlyBudgets.results,
       scope: "limited-mvp",
       completeCoverage: false,
       truncated: items.length === 5000,
@@ -227,22 +236,26 @@ async function handle(request: Request, env: Env): Promise<Response> {
   }
   if (path === "/api/budgets" && request.method === "PUT") {
     const input = await body(request);
-    if (
-      typeof input.month !== "string" ||
-      !/^20\d{2}-(?:0[1-9]|1[0-2])$/.test(input.month) ||
-      !CATEGORIES.includes(input.category as Category) ||
-      !Number.isSafeInteger(input.amountMinor) ||
-      Number(input.amountMinor) < 0
-    )
-      throw new HttpError(
-        400,
-        "Use a valid month, category and nonnegative SGD budget.",
-      );
-    await env.DB.prepare(
-      "INSERT INTO budgets(owner_id,month,category,amount_minor) VALUES(?,?,?,?) ON CONFLICT(owner_id,month,category) DO UPDATE SET amount_minor=excluded.amount_minor",
-    )
-      .bind(user.id, input.month, input.category, input.amountMinor)
-      .run();
+    let plan;
+    try {
+      plan = validateBudgetPlan(input);
+    } catch (error) {
+      throw new HttpError(400, (error as Error).message);
+    }
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO monthly_budgets(owner_id,month,amount_minor) VALUES(?,?,?) ON CONFLICT(owner_id,month) DO UPDATE SET amount_minor=excluded.amount_minor",
+      ).bind(user.id, plan.month, plan.totalMinor),
+      env.DB.prepare("DELETE FROM budgets WHERE owner_id=? AND month=?").bind(
+        user.id,
+        plan.month,
+      ),
+      ...plan.categories.map((row) =>
+        env.DB.prepare(
+          "INSERT INTO budgets(owner_id,month,category,amount_minor) VALUES(?,?,?,?)",
+        ).bind(user.id, plan.month, row.category, row.amountMinor),
+      ),
+    ]);
     return json({ ok: true });
   }
   if (path === "/api/coverage" && request.method === "POST") {
