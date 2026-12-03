@@ -404,3 +404,25 @@
     font-size: 16px;
   }
 }
+
+.duplicate-review {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--line, #dfe3e8);
+  border-radius: 12px;
+}
+.duplicate-review p {
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 8px 0 12px;
+}
+.duplicate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.duplicate-review button {
+  padding: 10px 14px;
+  border: 1px solid #cbd1da;
+  border-radius: 8px;
+}

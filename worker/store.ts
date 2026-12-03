@@ -1,4 +1,9 @@
 import {
+  automaticDecisionStatements,
+  duplicateState,
+  projectDuplicates,
+} from "./duplicates";
+import {
   CATEGORIES,
   type Transaction,
   type Source,
@@ -32,14 +37,7 @@ export function effective(row: {
   };
 }
 export async function transactions(env: Env, ownerId: string) {
-  const rows = await env.DB.prepare(
-    "SELECT original_json,overrides_json FROM transactions WHERE owner_id=? ORDER BY created_at DESC LIMIT 5000",
-  )
-    .bind(ownerId)
-    .all<{ original_json: string; overrides_json: string }>();
-  return rows.results
-    .map(effective)
-    .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
+  return projectDuplicates(await duplicateState(env, ownerId));
 }
 export async function ingest(request: Request, env: Env): Promise<Response> {
   const bearer = request.headers
@@ -220,61 +218,7 @@ async function ingestOwned(
       if (rule) normalized.category = rule.category;
     }
   }
-  let transactionId = normalized?.id ?? null;
-  // Only merge cross-source events with the same known card, exact amount,
-  // currency and merchant, and explicit payment timestamps. Email receipt time
-  // is never treated as payment time. Multiple candidates stay separate/reviewable.
-  const originals = normalized
-    ? (
-        await env.DB.prepare(
-          "SELECT original_json FROM transactions WHERE owner_id=? ORDER BY created_at DESC LIMIT 5000",
-        )
-          .bind(token.owner_id)
-          .all<{ original_json: string }>()
-      ).results.map((row) => JSON.parse(row.original_json) as Transaction)
-    : [];
-  if (
-    normalized &&
-    normalized.instrumentId &&
-    normalized.timeBasis === "payment"
-  ) {
-    const candidates = originals.filter(
-      (t) =>
-        t.source !== token.source &&
-        t.instrumentId === normalized!.instrumentId &&
-        t.amountMinor === normalized!.amountMinor &&
-        t.currency === normalized!.currency &&
-        t.direction === normalized!.direction &&
-        t.flow === normalized!.flow &&
-        t.merchant.toLowerCase() === normalized!.merchant.toLowerCase() &&
-        t.timeBasis === "payment" &&
-        t.occurredAt === normalized!.occurredAt,
-    );
-    if (candidates.length === 1) {
-      const paired = await env.DB.prepare(
-        "SELECT id FROM event_results WHERE transaction_id=? AND source=?",
-      )
-        .bind(candidates[0].id, token.source)
-        .first();
-      if (!paired) transactionId = candidates[0].id;
-      else normalized.possibleDuplicate = true;
-    } else if (candidates.length > 1) normalized.possibleDuplicate = true;
-  }
-  if (normalized && transactionId === normalized.id) {
-    const near = originals.some(
-      (t) =>
-        t.source !== token.source &&
-        t.amountMinor === normalized!.amountMinor &&
-        t.currency === normalized!.currency &&
-        t.direction === normalized!.direction &&
-        t.flow === normalized!.flow &&
-        t.merchant.toLowerCase() === normalized!.merchant.toLowerCase() &&
-        Math.abs(
-          Date.parse(t.occurredAt) - Date.parse(normalized!.occurredAt),
-        ) <= 120000,
-    );
-    normalized.possibleDuplicate ||= near;
-  }
+  const transactionId = normalized?.id ?? null;
   const eventId = await digest(
     `event/${token.owner_id}/${token.source}/${input.eventId}`,
   );
@@ -286,6 +230,10 @@ async function ingestOwned(
       ).bind(normalized.id, token.owner_id, JSON.stringify(normalized), now),
     );
   }
+  if (normalized)
+    statements.push(
+      ...(await automaticDecisionStatements(env, token.owner_id, normalized)),
+    );
   // Security emails retain no subject/body. Other evidence is redacted before storage.
   const evidence =
     parsed.outcome === "excluded"

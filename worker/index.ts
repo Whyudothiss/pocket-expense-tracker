@@ -1,3 +1,4 @@
+import { resolveDuplicate } from "./duplicates";
 import {
   authRoute,
   body,
@@ -58,6 +59,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       evidence,
       budgets,
       monthlyBudgets,
+      sourceCount,
     ] = await Promise.all([
       transactions(env, user.id),
       env.DB.prepare(
@@ -90,6 +92,11 @@ async function handle(request: Request, env: Env): Promise<Response> {
       )
         .bind(user.id)
         .all(),
+      env.DB.prepare(
+        "SELECT count(*) AS count FROM (SELECT id FROM transactions WHERE owner_id=? LIMIT 5000)",
+      )
+        .bind(user.id)
+        .first<{ count: number }>(),
     ]);
     return json({
       user,
@@ -103,8 +110,12 @@ async function handle(request: Request, env: Env): Promise<Response> {
       monthlyBudgets: monthlyBudgets.results,
       scope: "limited-mvp",
       completeCoverage: false,
-      truncated: items.length === 5000,
+      truncated: sourceCount?.count === 5000,
     });
+  }
+  if (path === "/api/duplicates" && request.method === "POST") {
+    await resolveDuplicate(env, user.id, await body(request));
+    return json({ ok: true });
   }
   if (path === "/api/instruments" && request.method === "POST") {
     const input = await body(request);
