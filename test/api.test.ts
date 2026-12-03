@@ -77,6 +77,12 @@ async function fixture() {
     ),
   );
   db.sqlite.exec(
+    await readFile(
+      new URL("../migrations/0004_monthly_budgets.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.sqlite.exec(
     "INSERT INTO users VALUES('me','Alex'),('partner','Jamie'); INSERT INTO instruments VALUES('card-1','me','DBS card','dbs','1234'),('card-2','partner','POSB card','posb','5678');",
   );
   for (const [secret, owner] of [
@@ -413,8 +419,8 @@ test("reloads and polling restore the session but never renew its inactivity dea
     (
       await f.call("/budgets", "PUT", {
         month: "2026-11",
-        category: "Groceries",
-        amountMinor: 100,
+        totalMinor: 100,
+        categories: [{ category: "Groceries", amountMinor: 100 }],
       })
     ).status,
     401,
@@ -820,8 +826,8 @@ test("budgets and category rules are owner-scoped and applied to future intake",
   const f = await fixture();
   await f.call("/budgets", "PUT", {
     month: "2026-11",
-    category: "Food & drinks",
-    amountMinor: 20000,
+    totalMinor: 30000,
+    categories: [{ category: "Food & drinks", amountMinor: 20000 }],
   });
   const r = (await f.intake(wallet()).then((r) => r.json())) as any;
   await f.call(`/transactions/${r.transactionId}`, "PATCH", {
@@ -838,13 +844,198 @@ test("budgets and category rules are owner-scoped and applied to future intake",
     (
       await f.call("/budgets", "PUT", {
         month: "2026-99",
-        category: "Food & drinks",
-        amountMinor: 100,
+        totalMinor: 100,
+        categories: [{ category: "Food & drinks", amountMinor: 100 }],
       })
     ).status,
     400,
   );
 });
+test("monthly budget plans edit, remove and copy categories without affecting another month or owner", async () => {
+  const f = await fixture();
+  const source = {
+    month: "2026-12",
+    totalMinor: 200000,
+    categories: [
+      { category: "Food & drinks", amountMinor: 60000 },
+      { category: "Transport", amountMinor: 20000 },
+    ],
+  };
+  assert.equal((await f.call("/budgets", "PUT", source)).status, 200);
+  const partnerHeaders = { Cookie: `expense_session=${otherSession}` };
+  const partnerPlan = {
+    month: "2026-12",
+    totalMinor: 50000,
+    categories: [{ category: "Shopping", amountMinor: 50000 }],
+  };
+  assert.equal(
+    (await f.call("/budgets", "PUT", partnerPlan, partnerHeaders)).status,
+    200,
+  );
+  const copied = { ...source, month: "2027-01" };
+  assert.equal((await f.call("/budgets", "PUT", copied)).status, 200);
+  // One save can rebalance and reduce the total, removing omitted categories.
+  assert.equal(
+    (
+      await f.call("/budgets", "PUT", {
+        ...copied,
+        totalMinor: 70000,
+        categories: [
+          { category: "Food & drinks", amountMinor: 10000 },
+          { category: "Shopping", amountMinor: 60000 },
+        ],
+      })
+    ).status,
+    200,
+  );
+  const data = (await f.call("/tracker").then((r) => r.json())) as any;
+  assert.equal(
+    data.monthlyBudgets.find((b: any) => b.month === "2027-01").amount_minor,
+    70000,
+  );
+  assert.equal(
+    data.monthlyBudgets.find((b: any) => b.month === "2026-12").amount_minor,
+    200000,
+  );
+  assert.equal(
+    data.budgets.find(
+      (b: any) => b.month === "2026-12" && b.category === "Food & drinks",
+    ).amount_minor,
+    60000,
+  );
+  assert.equal(
+    data.budgets.some(
+      (b: any) => b.month === "2027-01" && b.category === "Transport",
+    ),
+    false,
+  );
+  const partner = (await f
+    .call("/tracker", "GET", undefined, partnerHeaders)
+    .then((r) => r.json())) as any;
+  assert.deepEqual(partner.monthlyBudgets, [
+    { month: "2026-12", amount_minor: 50000 },
+  ]);
+  assert.deepEqual(partner.budgets, [
+    { month: "2026-12", category: "Shopping", amount_minor: 50000 },
+  ]);
+  assert.equal(
+    (
+      await f.call("/budgets", "PUT", {
+        month: "2027-01",
+        totalMinor: 0,
+        categories: [],
+      })
+    ).status,
+    200,
+  );
+  const cleared = (await f.call("/tracker").then((r) => r.json())) as any;
+  assert.equal(
+    cleared.budgets.some((b: any) => b.month === "2027-01"),
+    false,
+  );
+  assert.equal(
+    cleared.monthlyBudgets.find((b: any) => b.month === "2027-01").amount_minor,
+    0,
+  );
+});
+
+test("invalid budget plans leave the complete saved plan unchanged", async () => {
+  const f = await fixture();
+  const valid = {
+    month: "2026-12",
+    totalMinor: 200000,
+    categories: [{ category: "Groceries", amountMinor: 50000 }],
+  };
+  await f.call("/budgets", "PUT", valid);
+  const before = (await f.call("/tracker").then((r) => r.json())) as any;
+  for (const invalid of [
+    { ...valid, totalMinor: 49999 },
+    { ...valid, totalMinor: -1 },
+    { ...valid, categories: [{ category: "Income", amountMinor: 1 }] },
+    { ...valid, categories: [...valid.categories, ...valid.categories] },
+    { ...valid, categories: [{ category: "Groceries", amountMinor: 0.5 }] },
+    {
+      ...valid,
+      categories: [
+        { category: "Transport", amountMinor: Number.MAX_SAFE_INTEGER + 1 },
+      ],
+    },
+    { month: valid.month, category: "Groceries", amountMinor: 60000 },
+  ])
+    assert.equal((await f.call("/budgets", "PUT", invalid)).status, 400);
+  const after = (await f.call("/tracker").then((r) => r.json())) as any;
+  assert.deepEqual(after.budgets, before.budgets);
+  assert.deepEqual(after.monthlyBudgets, before.monthlyBudgets);
+});
+
+test("a budget write failure rolls back both the monthly total and categories", async () => {
+  const f = await fixture();
+  const valid = {
+    month: "2026-12",
+    totalMinor: 200000,
+    categories: [{ category: "Groceries", amountMinor: 50000 }],
+  };
+  await f.call("/budgets", "PUT", valid);
+  f.db.sqlite.exec(
+    "CREATE TRIGGER synthetic_budget_failure BEFORE INSERT ON budgets WHEN NEW.category='Shopping' BEGIN SELECT RAISE(ABORT, 'SYNTHETIC failure'); END;",
+  );
+  assert.equal(
+    (
+      await f.call("/budgets", "PUT", {
+        ...valid,
+        totalMinor: 300000,
+        categories: [{ category: "Shopping", amountMinor: 10000 }],
+      })
+    ).status,
+    500,
+  );
+  const data = (await f.call("/tracker").then((r) => r.json())) as any;
+  assert.deepEqual(data.monthlyBudgets, [
+    { month: "2026-12", amount_minor: 200000 },
+  ]);
+  assert.deepEqual(data.budgets, [
+    { month: "2026-12", category: "Groceries", amount_minor: 50000 },
+  ]);
+});
+
+test("monthly budget migration preserves legacy category rows and seeds totals per owner and month", async () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(
+    await readFile(
+      new URL("../migrations/0001_mvp.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.exec(
+    "INSERT INTO users VALUES('me','Alex'),('partner','Jamie'); INSERT INTO budgets VALUES('me','2026-11','Groceries',50000),('me','2026-11','Transport',10000),('me','2026-12','Groceries',0),('partner','2026-11','Shopping',25000);",
+  );
+  const before = db
+    .prepare("SELECT * FROM budgets ORDER BY owner_id,month,category")
+    .all();
+  db.exec(
+    await readFile(
+      new URL("../migrations/0004_monthly_budgets.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(
+    db.prepare("SELECT * FROM budgets ORDER BY owner_id,month,category").all(),
+    before,
+  );
+  assert.deepEqual(
+    db
+      .prepare("SELECT * FROM monthly_budgets ORDER BY owner_id,month")
+      .all()
+      .map((r) => ({ ...r })),
+    [
+      { owner_id: "me", month: "2026-11", amount_minor: 60000 },
+      { owner_id: "me", month: "2026-12", amount_minor: 0 },
+      { owner_id: "partner", month: "2026-11", amount_minor: 25000 },
+    ],
+  );
+  db.close();
+});
+
 test("an authenticated intake has a bounded request body", async () => {
   const f = await fixture();
   assert.equal(

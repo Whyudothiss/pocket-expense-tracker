@@ -1290,17 +1290,6 @@ dialog::backdrop {
   margin-top: 9px;
   color: var(--muted);
 }
-.budget-list {
-  margin: 18px 0;
-  padding: 10px 0;
-  border-top: 1px solid var(--border);
-}
-.budget-list div {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
-  padding: 5px 0;
-}
 .guide h3 {
   margin: 23px 0 9px;
   font-size: 15px;
