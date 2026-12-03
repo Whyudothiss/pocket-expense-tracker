@@ -372,6 +372,13 @@ export function parseEmail(input: EmailInput): ParseResult {
           ? new Date(paymentTime).toISOString()
           : new Date(input.receivedAt).toISOString(),
         timeBasis: paymentTime ? "payment" : "email",
+        timePrecision:
+          paymentTime &&
+          !/(?:transaction (?:date|time)|payment time|date\/time)\s*:\s*\S+/i.test(
+            main,
+          )
+            ? "minute"
+            : "second",
         reference:
           main.match(
             /(?:reference|transaction ref(?:erence)?)\s*[:#]\s*([A-Z0-9-]{4,80})/i,
@@ -443,6 +450,7 @@ export function parseApplePay(
         note: "",
         occurredAt: new Date(input.occurredAt).toISOString(),
         timeBasis: "payment",
+        timePrecision: "second",
         reference: null,
         excluded: false,
         last4: null,

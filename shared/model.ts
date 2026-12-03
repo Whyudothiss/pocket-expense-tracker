@@ -34,6 +34,12 @@ export interface Transaction {
   reference: string | null;
   excluded: boolean;
   possibleDuplicate: boolean;
+  timePrecision?: "minute" | "second";
+  sources?: Source[];
+  duplicateCandidates?: string[];
+  combinedWith?: string;
+  separatedWith?: string[];
+  duplicateDecision?: "combined" | "separate";
 }
 export interface Instrument {
   id: string;

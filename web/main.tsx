@@ -195,6 +195,17 @@ function sampleData(): Tracker {
   };
 }
 
+function duplicateTimeLabel(t: Transaction) {
+  return (
+    new Date(t.occurredAt).toLocaleTimeString("en-SG", {
+      timeZone: "Asia/Singapore",
+      hour: "numeric",
+      minute: "2-digit",
+      ...(t.timePrecision === "minute" ? {} : { second: "2-digit" }),
+    }) + (t.timeBasis === "email" ? " · email time" : " · payment time")
+  );
+}
+
 function App() {
   const [data, setData] = useState<Tracker | null>(null);
   const [page, setPage, pageRef] = usePageMotion<Page>("Overview");
@@ -207,6 +218,7 @@ function App() {
   const [register, setRegister] = useState(false);
   const [month, setMonth] = useState(singaporeMonth(new Date().toISOString()));
   const [edit, setEdit] = useState<Transaction | null>(null);
+  const [duplicateBusy, setDuplicateBusy] = useState(false);
   const [dialog, setDialog] = useState<
     "account" | "token" | "budget" | "verify" | "guide" | null
   >(null);
@@ -314,6 +326,33 @@ function App() {
     } catch (e) {
       setError((e as Error).message);
       return false;
+    }
+  };
+  const decideDuplicate = async (
+    secondId: string,
+    decision: "combined" | "separate" | "review",
+  ) => {
+    if (!edit || duplicateBusy) return;
+    setDuplicateBusy(true);
+    try {
+      if (
+        await mutate("/duplicates", "POST", {
+          firstId: edit.id,
+          secondId,
+          decision,
+        })
+      ) {
+        setEdit(null);
+        setNotice(
+          decision === "combined"
+            ? "Combined into one expense. Both source records are retained."
+            : decision === "separate"
+              ? "Kept as two separate expenses."
+              : "Duplicate matching restored for this pair.",
+        );
+      }
+    } finally {
+      setDuplicateBusy(false);
     }
   };
   const preview = () => {
@@ -514,17 +553,19 @@ function App() {
                 <strong>{t.merchant}</strong>
                 <span>
                   {t.category} <i>·</i>{" "}
-                  {t.channel === "apple_pay"
-                    ? "Apple Pay"
-                    : t.channel === "unknown"
-                      ? ["physical_card", "online_card"].includes(t.route)
-                        ? "Card payment (channel unknown)"
-                        : "Bank alert"
-                      : t.channel === "paynow"
-                        ? "PayNow"
-                        : t.channel === "paylah"
-                          ? "PayLah"
-                          : t.channel.toUpperCase()}
+                  {t.sources?.length === 2
+                    ? "Apple Pay + bank email"
+                    : t.channel === "apple_pay"
+                      ? "Apple Pay"
+                      : t.channel === "unknown"
+                        ? ["physical_card", "online_card"].includes(t.route)
+                          ? "Card payment (channel unknown)"
+                          : "Bank alert"
+                        : t.channel === "paynow"
+                          ? "PayNow"
+                          : t.channel === "paylah"
+                            ? "PayLah"
+                            : t.channel.toUpperCase()}
                   {t.excluded && " · Excluded"}
                 </span>
               </span>
@@ -545,11 +586,15 @@ function App() {
                 <small>
                   {t.possibleDuplicate
                     ? "Possible duplicate"
-                    : t.flow === "transfer"
-                      ? "Transfer"
-                      : t.flow === "refund"
-                        ? "Refund"
-                        : "Captured automatically"}
+                    : t.duplicateDecision === "separate"
+                      ? "Kept separate"
+                      : t.sources?.length === 2
+                        ? "Matched from two sources"
+                        : t.flow === "transfer"
+                          ? "Transfer"
+                          : t.flow === "refund"
+                            ? "Refund"
+                            : "Captured automatically"}
                 </small>
               </span>
               <Icon name="arrow" size={15} />
@@ -1084,6 +1129,90 @@ function App() {
               }
             }}
           >
+            {edit.combinedWith && (
+              <div className="duplicate-review">
+                <strong>Apple Pay + bank email · counted once</strong>
+                <p>
+                  Both original records are retained. You can split them if
+                  these were separate purchases.
+                </p>
+                <button
+                  type="button"
+                  disabled={duplicateBusy}
+                  onClick={() =>
+                    void decideDuplicate(edit.combinedWith!, "separate")
+                  }
+                >
+                  Keep as two expenses
+                </button>
+              </div>
+            )}
+            {edit.duplicateCandidates?.map((id) => {
+              const candidate = data.transactions.find((t) => t.id === id);
+              if (!candidate) return null;
+              return (
+                <div className="duplicate-review" key={id}>
+                  <strong>Possible duplicate · counted separately</strong>
+                  <p>
+                    This record:{" "}
+                    {edit.source === "apple_pay" ? "Apple Pay" : "Bank email"} ·{" "}
+                    {money(edit.amountMinor, edit.currency)} ·{" "}
+                    {duplicateTimeLabel(edit)} ·{" "}
+                    {data.instruments.find((i) => i.id === edit.instrumentId)
+                      ?.label ?? "Unmapped account"}
+                  </p>
+                  <strong>
+                    {candidate.merchant} ·{" "}
+                    {money(candidate.amountMinor, candidate.currency)}
+                  </strong>
+                  <p>
+                    {candidate.source === "apple_pay"
+                      ? "Apple Pay"
+                      : "Bank email"}{" "}
+                    · {dateLabel(candidate.occurredAt)},{" "}
+                    {duplicateTimeLabel(candidate)} ·{" "}
+                    {data.instruments.find(
+                      (i) => i.id === candidate.instrumentId,
+                    )?.label ?? "Unmapped account"}
+                  </p>
+                  <p>
+                    Combine to count this payment once, keeping the details
+                    saved on the transaction you opened. Save any edits before
+                    combining.
+                  </p>
+                  <div className="duplicate-actions">
+                    <button
+                      type="button"
+                      disabled={duplicateBusy}
+                      onClick={() => void decideDuplicate(id, "combined")}
+                    >
+                      Combine transactions
+                    </button>
+                    <button
+                      type="button"
+                      disabled={duplicateBusy}
+                      onClick={() => void decideDuplicate(id, "separate")}
+                    >
+                      Keep separate
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+            {edit.separatedWith?.map((id) => (
+              <div className="duplicate-review" key={id}>
+                <p>
+                  You chose to keep this payment separate from the other source.
+                </p>
+                <button
+                  type="button"
+                  disabled={duplicateBusy}
+                  onClick={() => void decideDuplicate(id, "review")}
+                >
+                  Review matching again
+                </button>
+              </div>
+            ))}
             <label>
               Merchant or counterparty
               <input
@@ -1167,7 +1296,10 @@ function App() {
                 </p>
               )}
               {edit.possibleDuplicate && (
-                <p>Possible duplicate. It has not been silently merged.</p>
+                <p>
+                  Possible duplicate. Both expenses currently count toward
+                  totals unless excluded. Compare the records above.
+                </p>
               )}
             </div>
             <button className="primary wide">Save changes</button>

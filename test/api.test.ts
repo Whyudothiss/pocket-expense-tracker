@@ -83,6 +83,12 @@ async function fixture() {
     ),
   );
   db.sqlite.exec(
+    await readFile(
+      new URL("../migrations/0005_duplicate_decisions.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.sqlite.exec(
     "INSERT INTO users VALUES('me','Alex'),('partner','Jamie'); INSERT INTO instruments VALUES('card-1','me','DBS card','dbs','1234'),('card-2','partner','POSB card','posb','5678');",
   );
   for (const [secret, owner] of [
@@ -268,8 +274,14 @@ test("audited recovery preserves source evidence, resolves UI/retries, and is id
     ).status,
     201,
   );
+  // Both original records are now retained, while the expense is counted once.
   assert.equal(
     f.db.sqlite.prepare("SELECT COUNT(*) AS n FROM transactions").get()!.n,
+    3,
+  );
+  assert.equal(
+    ((await f.call("/tracker").then((r) => r.json())) as any).transactions
+      .length,
     2,
   );
   assert.equal(
@@ -1073,7 +1085,7 @@ test("cross-source exact matches preserve edits and attach immutable evidence", 
   const e = email();
   e.body = `A transaction of SGD 12.34 was made using your card ending 1234.\nMerchant: TEST CAFE\nTransaction time: ${p.occurredAt}`;
   const b = (await f.intake(e, gmailToken).then((r) => r.json())) as any;
-  assert.equal(b.transactionId, a.transactionId);
+  assert.notEqual(b.transactionId, a.transactionId);
   const data = (await f.call("/tracker").then((r) => r.json())) as any;
   assert.equal(data.transactions.length, 1);
   assert.equal(data.transactions[0].merchant, "Friendly name");
@@ -1157,5 +1169,324 @@ test("direction-inconsistent classifications are rejected", async () => {
       })
     ).status,
     400,
+  );
+});
+
+// Synthetic duplicate scenarios: these do not establish real capture coverage.
+async function duplicatePair(
+  f: Awaited<ReturnType<typeof fixture>>,
+  minute = true,
+) {
+  const p = { ...wallet(), occurredAt: "2026-11-28T06:00:24.123Z" };
+  const e = {
+    ...email(),
+    body: `A transaction of SGD 12.34 was made using your card ending 1234.\nMerchant: test cafe\n${minute ? "Date & Time: 28 Nov 2026 14:00 SGT" : "Transaction time: 2026-11-28T06:00:55.000Z"}`,
+  };
+  const a = (await f.intake(p).then((r) => r.json())) as any;
+  const b = (await f.intake(e, gmailToken).then((r) => r.json())) as any;
+  return { p, e, a, b };
+}
+const trackerItems = async (f: Awaited<ReturnType<typeof fixture>>) =>
+  ((await f.call("/tracker").then((r) => r.json())) as any)
+    .transactions as any[];
+
+test("minute-precision cross-source matches count once, retain both originals, and can be split", async () => {
+  const f = await fixture();
+  await duplicatePair(f);
+  let items = await trackerItems(f);
+  assert.equal(items.length, 1);
+  assert.equal(
+    items.reduce((sum, t) => sum + t.amountMinor, 0),
+    1234,
+  );
+  assert.deepEqual(items[0].sources, ["apple_pay", "bank_email"]);
+  assert.equal(
+    f.db.sqlite.prepare("SELECT COUNT(*) n FROM transactions").get()!.n,
+    2,
+  );
+  const [firstId, secondId] = [items[0].id, items[0].combinedWith];
+  assert.equal(
+    (
+      await f.call("/duplicates", "POST", {
+        firstId,
+        secondId,
+        decision: "separate",
+      })
+    ).status,
+    200,
+  );
+  items = await trackerItems(f);
+  assert.equal(items.length, 2);
+  assert.ok(items.every((t) => !t.possibleDuplicate));
+  assert.equal(
+    items.reduce((sum, t) => sum + t.amountMinor, 0),
+    2468,
+  );
+  assert.equal(
+    (
+      await f.call("/duplicates", "POST", {
+        firstId,
+        secondId,
+        decision: "review",
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await trackerItems(f)).length, 1);
+});
+
+test("precise but different seconds require review; combine preserves the selected record's edits and is reversible", async () => {
+  const f = await fixture();
+  await duplicatePair(f, false);
+  let items = await trackerItems(f);
+  assert.equal(items.length, 2);
+  assert.ok(items.every((t) => t.possibleDuplicate));
+  const firstId = items[0].id,
+    secondId = items[1].id;
+  await f.call(`/transactions/${firstId}`, "PATCH", {
+    merchant: "My coffee",
+    note: "Keep this",
+    category: "Food & drinks",
+  });
+  const evidenceBefore = f.db.sqlite
+    .prepare("SELECT * FROM events ORDER BY id")
+    .all();
+  assert.equal(
+    (
+      await f.call("/duplicates", "POST", {
+        firstId,
+        secondId,
+        decision: "combined",
+      })
+    ).status,
+    200,
+  );
+  items = await trackerItems(f);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].merchant, "My coffee");
+  assert.equal(items[0].note, "Keep this");
+  assert.equal(items[0].id, firstId);
+  assert.deepEqual(
+    f.db.sqlite.prepare("SELECT * FROM events ORDER BY id").all(),
+    evidenceBefore,
+  );
+  assert.equal(
+    (
+      await f.call("/duplicates", "POST", {
+        firstId,
+        secondId,
+        decision: "separate",
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await trackerItems(f)).length, 2);
+});
+
+test("same-source identical purchases remain separate; stable event retries do not add purchases", async () => {
+  for (const source of ["apple_pay", "bank_email"]) {
+    const f = await fixture();
+    const { p, e } = await duplicatePair(f, false);
+    const value = source === "apple_pay" ? p : e;
+    const token = source === "apple_pay" ? walletToken : gmailToken;
+    await f.intake({ ...value, eventId: "second-event" }, token);
+    await f.intake({ ...value, eventId: "second-event" }, token);
+    const items = await trackerItems(f);
+    assert.equal(items.filter((t) => t.source === source).length, 2);
+    const same = items.filter((t) => t.source === source);
+    assert.equal(
+      (
+        await f.call("/duplicates", "POST", {
+          firstId: same[0].id,
+          secondId: same[1].id,
+          decision: "combined",
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      f.db.sqlite.prepare("SELECT COUNT(*) n FROM transactions").get()!.n,
+      3,
+    );
+  }
+});
+
+test("ambiguous multiple clear candidates are not automatically collapsed", async () => {
+  const f = await fixture();
+  const p = { ...wallet(), occurredAt: "2026-11-28T06:00:24.123Z" };
+  await f.intake(p);
+  await f.intake({ ...p, eventId: "wallet-2" });
+  await f.intake(
+    {
+      ...email(),
+      body: "A transaction of SGD 12.34 was made using your card ending 1234.\nMerchant: TEST CAFE\nDate & Time: 28 Nov 2026 14:00 SGT",
+    },
+    gmailToken,
+  );
+  const items = await trackerItems(f);
+  assert.equal(items.length, 3);
+  assert.equal(
+    items.find((t) => t.source === "bank_email").duplicateCandidates.length,
+    2,
+  );
+});
+
+test("duplicate decisions enforce ownership, same-origin requests, and valid pairs", async () => {
+  const f = await fixture();
+  await duplicatePair(f, false);
+  const items = await trackerItems(f);
+  const input = {
+    firstId: items[0].id,
+    secondId: items[1].id,
+    decision: "combined",
+  };
+  assert.equal(
+    (
+      await f.call("/duplicates", "POST", input, {
+        Cookie: `expense_session=${otherSession}`,
+      })
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await f.call("/duplicates", "POST", input, {
+        Origin: "https://untrusted.example",
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await f.call("/duplicates", "POST", { ...input, secondId: input.firstId }))
+      .status,
+    400,
+  );
+  assert.equal((await trackerItems(f)).length, 2);
+});
+
+test("existing records recover minute precision from evidence without rewriting originals", async () => {
+  const f = await fixture();
+  await duplicatePair(f);
+  // Emulate pre-upgrade rows before the immutability trigger is installed.
+  f.db.sqlite.exec(
+    "DROP TRIGGER immutable_transaction_original; DELETE FROM duplicate_decisions; UPDATE transactions SET original_json=json_remove(original_json,'$.timePrecision');",
+  );
+  const originals = f.db.sqlite
+    .prepare("SELECT original_json FROM transactions ORDER BY id")
+    .all();
+  assert.equal((await trackerItems(f)).length, 1);
+  assert.deepEqual(
+    f.db.sqlite
+      .prepare("SELECT original_json FROM transactions ORDER BY id")
+      .all(),
+    originals,
+  );
+});
+
+test("a later identical same-source purchase never uncombines an established pair", async () => {
+  const f = await fixture();
+  const { p, e } = await duplicatePair(f);
+  assert.equal((await trackerItems(f)).length, 1);
+  await f.intake({ ...p, eventId: "wallet-another-purchase" });
+  let items = await trackerItems(f);
+  assert.equal(items.length, 2);
+  assert.equal(items.filter((t) => t.sources.length === 2).length, 1);
+  await f.intake({ ...e, eventId: "email-another-purchase" }, gmailToken);
+  items = await trackerItems(f);
+  assert.equal(items.length, 2);
+  assert.ok(items.every((t) => t.sources.length === 2));
+  assert.equal(
+    items.reduce((sum, t) => sum + t.amountMinor, 0),
+    2468,
+  );
+});
+
+test("intake retries retain the original source transaction ID after auto matching", async () => {
+  const f = await fixture();
+  const { e, b } = await duplicatePair(f);
+  const retry = (await f.intake(e, gmailToken).then((r) => r.json())) as any;
+  assert.equal(retry.transactionId, b.transactionId);
+  assert.equal(retry.duplicate, true);
+  assert.equal((await trackerItems(f)).length, 1);
+});
+
+test("duplicate matching never silently combines different mapped cards", async () => {
+  const f = await fixture();
+  f.db.sqlite.exec(
+    "INSERT INTO instruments VALUES('card-other','me','Other synthetic card','dbs','9999');",
+  );
+  const p = { ...wallet(), occurredAt: "2026-11-28T06:00:24.000Z" };
+  await f.intake(p);
+  await f.intake(
+    {
+      ...email(),
+      body: `A transaction of SGD 12.34 was made using your card ending 9999.\nMerchant: TEST CAFE\nTransaction time: ${p.occurredAt}`,
+    },
+    gmailToken,
+  );
+  const items = await trackerItems(f);
+  assert.equal(items.length, 2);
+  assert.ok(items.every((t) => t.possibleDuplicate));
+});
+
+test("combining choices cannot reuse an already combined record", async () => {
+  const f = await fixture();
+  const { p } = await duplicatePair(f, false);
+  await f.intake({ ...p, eventId: "wallet-extra" });
+  const items = await trackerItems(f);
+  const bank = items.find((t) => t.source === "bank_email");
+  const wallets = items.filter((t) => t.source === "apple_pay");
+  const choose = (id: string) =>
+    f.call("/duplicates", "POST", {
+      firstId: bank.id,
+      secondId: id,
+      decision: "combined",
+    });
+  assert.equal((await choose(wallets[0].id)).status, 200);
+  assert.equal((await choose(wallets[1].id)).status, 409);
+  assert.equal((await trackerItems(f)).length, 2);
+});
+
+test("minute-precision pairing also works when the bank email arrives first", async () => {
+  const f = await fixture();
+  const p = { ...wallet(), occurredAt: "2026-11-28T06:00:24.000Z" };
+  const e = {
+    ...email(),
+    body: "A transaction of SGD 12.34 was made using your card ending 1234.\nMerchant: TEST CAFE\nDate & Time: 28 Nov 2026 14:00 SGT",
+  };
+  await f.intake(e, gmailToken);
+  await f.intake(p);
+  const items = await trackerItems(f);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].source, "bank_email");
+  assert.deepEqual(items[0].sources, ["apple_pay", "bank_email"]);
+});
+
+test("an event write failure rolls back the automatic combination and its new source record", async () => {
+  const f = await fixture();
+  const p = { ...wallet(), occurredAt: "2026-11-28T06:00:24.000Z" };
+  const e = {
+    ...email(),
+    body: "A transaction of SGD 12.34 was made using your card ending 1234.\nMerchant: TEST CAFE\nDate & Time: 28 Nov 2026 14:00 SGT",
+  };
+  await f.intake(p);
+  f.db.sqlite.exec(
+    "CREATE TRIGGER synthetic_email_failure BEFORE INSERT ON events WHEN NEW.source='bank_email' BEGIN SELECT RAISE(ABORT,'SYNTHETIC event failure'); END;",
+  );
+  assert.equal((await f.intake(e, gmailToken)).status, 500);
+  assert.equal(
+    f.db.sqlite.prepare("SELECT count(*) n FROM transactions").get()!.n,
+    1,
+  );
+  assert.equal(
+    f.db.sqlite.prepare("SELECT count(*) n FROM duplicate_decisions").get()!.n,
+    0,
+  );
+  f.db.sqlite.exec("DROP TRIGGER synthetic_email_failure");
+  assert.equal((await f.intake(e, gmailToken)).status, 201);
+  assert.equal((await trackerItems(f)).length, 1);
+  assert.equal(
+    f.db.sqlite.prepare("SELECT count(*) n FROM transactions").get()!.n,
+    2,
   );
 });
