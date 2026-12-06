@@ -139,7 +139,7 @@ async function ingestOwned(
     parsed = parseApplePay(input, boundInstrument!.provider, now);
   else {
     if (
-      !["dbs", "posb"].includes(String(input.provider)) ||
+      !["dbs", "posb", "ocbc"].includes(String(input.provider)) ||
       typeof input.subject !== "string" ||
       input.subject.length > 240 ||
       typeof input.body !== "string" ||
@@ -157,7 +157,13 @@ async function ingestOwned(
         : null;
     if (
       !domain ||
-      !["dbs.com", "dbs.com.sg", "posb.com", "posb.com.sg"].includes(domain) ||
+      ![
+        "dbs.com",
+        "dbs.com.sg",
+        "posb.com",
+        "posb.com.sg",
+        "ocbc.com",
+      ].includes(domain) ||
       input.authenticationPassed !== true
     )
       throw new HttpError(
@@ -165,7 +171,7 @@ async function ingestOwned(
         "The Gmail adapter must validate an allowed bank sender and Gmail authentication results.",
       );
     parsed = parseEmail({
-      provider: input.provider as "dbs" | "posb",
+      provider: input.provider as "dbs" | "posb" | "ocbc",
       subject: input.subject,
       body: input.body,
       receivedAt: input.emailReceivedAt,

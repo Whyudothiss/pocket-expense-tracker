@@ -11,7 +11,7 @@ export type ParseResult =
 export interface EmailInput {
   subject: string;
   body: string;
-  provider: "dbs" | "posb";
+  provider: "dbs" | "posb" | "ocbc";
   receivedAt: string;
 }
 const timestampPattern =
@@ -44,6 +44,7 @@ function text(input: string): string {
     .replace(/&nbsp;|&#160;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/\r/g, "")
+    .replace(/^[ \t]*(?:>[ \t]*)+/gm, "")
     .replace(/[\u00a0\u202f]/g, " ")
     .replace(/\\[ \t]*(?=\n|$)/g, "")
     .replace(/^[ \t]*\|[ \t]*(.*?)[ \t]*\|[ \t]*$/gm, "$1")
@@ -161,6 +162,113 @@ export function isSecurityEmail(subject: string, body: string): boolean {
   );
 }
 
+/** OCBC body fields only: forwarded envelope From/To lines are not payment fields. */
+function parseOcbc(input: EmailInput, body: string): ParseResult {
+  const review: ParseResult = {
+    outcome: "review",
+    message: "OCBC payment fields are incomplete, ambiguous or invalid.",
+  };
+  const main = body
+    .slice(body.search(/The following (?:PayNow transfer|NETS QR payment)/i))
+    .split(/If you have any questions/i)[0]
+    .replace(/\s*\|\s*(?=:)/g, " ");
+  const paynow = main.match(
+    /The following PayNow transfer has been made to ([^\n]+?) using (?:his\/her Mobile|their Unique Entity Number \(UEN\))/i,
+  );
+  const nets = /The following NETS QR payment has been made:/i.test(main);
+  if (!paynow && !nets) return review;
+  const field = (label: string) => {
+    const matches = [
+      ...main.matchAll(
+        new RegExp(
+          "(?:^|\\n)[ \\t]*" + label + "[ \\t]*:[ \\t]*([^\\n]+)",
+          "gi",
+        ),
+      ),
+    ];
+    return matches.length === 1 ? matches[0][1].trim() : undefined;
+  };
+  const merchant = paynow?.[1].trim() ?? field("To");
+  const date = field("Date")?.match(/^(\d{2}) ([A-Za-z]{3}) (\d{4})$/);
+  const time = field("Time")?.match(/^(\d{2}):(\d{2})\s*(AM|PM)? SGT$/i);
+  const account = field("From your account")?.match(
+    /^OCBC .+ \(-?(\d{4,})\)$/i,
+  );
+  const amount = field("Amount")?.match(/^([A-Z]{3}) ([\d,]+(?:\.\d+)?)$/);
+  const reference = field("Reference number");
+  if (
+    !merchant ||
+    merchant.length > 120 ||
+    !date ||
+    !time ||
+    !account ||
+    !amount ||
+    !reference ||
+    !/^[A-Z0-9-]{4,80}$/i.test(reference)
+  )
+    return review;
+  const month =
+    [
+      "jan",
+      "feb",
+      "mar",
+      "apr",
+      "may",
+      "jun",
+      "jul",
+      "aug",
+      "sep",
+      "oct",
+      "nov",
+      "dec",
+    ].indexOf(date[2].toLowerCase()) + 1;
+  let hour = Number(time[1]);
+  const period = time[3]?.toUpperCase();
+  // OCBC emits both 01:22pm and 13:44 PM. Respect 24-hour values,
+  // but reject a contradictory suffix such as 18:53 AM or 00:22 PM.
+  if (
+    hour > 23 ||
+    Number(time[2]) > 59 ||
+    (period === "AM" && hour > 12) ||
+    (period === "PM" && hour === 0)
+  )
+    return review;
+  if (period && hour <= 12) hour = (hour % 12) + (period === "PM" ? 12 : 0);
+  const stamp = `${date[3]}-${String(month).padStart(2, "0")}-${date[1]}T${String(hour).padStart(2, "0")}:${time[2]}:00+08:00`;
+  if (!validTimestamp(stamp)) return review;
+  // A second amount anywhere in the payment body must not be silently ignored.
+  const amounts = main.match(/\b[A-Z]{3}\s+[\d,]+(?:\.\d+)?\b/g) ?? [];
+  if (amounts.length !== 1) return review;
+  try {
+    return {
+      outcome: "parsed",
+      message:
+        "OCBC payment layout matched; delivery verification is still required.",
+      transaction: {
+        source: "bank_email",
+        provider: input.provider,
+        merchant,
+        amountMinor: toMinor(amount[2], amount[1]),
+        currency: amount[1],
+        direction: "out",
+        flow: "expense",
+        route: paynow ? "paynow_out" : "physical_card",
+        channel: paynow ? "paynow" : "nets",
+        category: "Uncategorised",
+        note: "",
+        occurredAt: new Date(stamp).toISOString(),
+        timeBasis: "payment",
+        timePrecision: "minute",
+        reference,
+        excluded: false,
+        last4: account[1].slice(-4),
+      },
+    };
+  } catch {
+    return review;
+  }
+}
+
 /** Conservative candidate grammar. Synthetic tests do not verify a bank format. */
 export function parseEmail(input: EmailInput): ParseResult {
   const body = text(input.body);
@@ -219,6 +327,11 @@ export function parseEmail(input: EmailInput): ParseResult {
       outcome: "review",
       message: "This is not an unambiguous completed payment alert.",
     };
+  if (
+    input.provider === "ocbc" &&
+    /The following (?:PayNow transfer|NETS QR payment)/i.test(body)
+  )
+    return parseOcbc(input, body);
   const main = body.split(
     /if you (?:did not|have not)|if this (?:was|is) not|please do not reply|available balance|remaining balance/i,
   )[0];

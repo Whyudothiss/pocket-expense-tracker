@@ -418,7 +418,7 @@ function App() {
             <div className="welcome-note">
               <Icon name="info" />
               <p>
-                A limited MVP for DBS & POSB. Supported payments arrive
+                A limited MVP for DBS, POSB & OCBC. Supported payments arrive
                 automatically; route coverage stays visible.
               </p>
             </div>
@@ -1361,6 +1361,7 @@ function App() {
                   <select name="provider">
                     <option value="dbs">DBS</option>
                     <option value="posb">POSB</option>
+                    <option value="ocbc">OCBC</option>
                   </select>
                 </label>
                 <label>

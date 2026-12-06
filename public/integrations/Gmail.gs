@@ -34,13 +34,13 @@ function pocketConfig_() {
     );
   Object.keys(senders).forEach(function (sender) {
     if (
-      !/^[^@<>\s]+@(?:dbs\.com|dbs\.com\.sg|posb\.com|posb\.com\.sg)$/.test(
+      !/^[^@<>\s]+@(?:dbs\.com|dbs\.com\.sg|posb\.com|posb\.com\.sg|ocbc\.com)$/.test(
         sender,
       ) ||
-      ["dbs", "posb"].indexOf(senders[sender]) < 0
+      ["dbs", "posb", "ocbc"].indexOf(senders[sender]) < 0
     )
       throw new Error(
-        "Only exact DBS/POSB senders with a dbs/posb provider are supported.",
+        "Only exact DBS/POSB/OCBC senders with a dbs/posb/ocbc provider are supported.",
       );
   });
   return {
