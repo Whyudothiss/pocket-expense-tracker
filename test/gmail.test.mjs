@@ -153,3 +153,14 @@ test("OTP messages never leave Gmail", () => {
   assert.equal(a.requests.length, 0);
   assert.ok(a.properties["done:synthetic-0"]);
 });
+
+test("configured OCBC sender passes aligned Gmail authentication", () => {
+  const a = adapter({
+    sender: "Bank <synthetic@ocbc.com>",
+    auth: "mx.google.com; dmarc=pass header.from=ocbc.com;",
+  });
+  a.properties.BANK_SENDERS = JSON.stringify({ "synthetic@ocbc.com": "ocbc" });
+  a.poll();
+  assert.equal(a.requests.length, 2);
+  assert.equal(JSON.parse(a.requests[0].options.payload).provider, "ocbc");
+});

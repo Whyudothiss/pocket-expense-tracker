@@ -89,6 +89,12 @@ async function fixture() {
     ),
   );
   db.sqlite.exec(
+    await readFile(
+      new URL("../migrations/0006_ocbc_instruments.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.sqlite.exec(
     "INSERT INTO users VALUES('me','Alex'),('partner','Jamie'); INSERT INTO instruments VALUES('card-1','me','DBS card','dbs','1234'),('card-2','partner','POSB card','posb','5678');",
   );
   for (const [secret, owner] of [
@@ -1489,4 +1495,88 @@ test("an event write failure rolls back the automatic combination and its new so
     f.db.sqlite.prepare("SELECT count(*) n FROM transactions").get()!.n,
     2,
   );
+});
+
+test("OCBC aliases support Wallet selection and authenticated email intake", async () => {
+  const f = await fixture();
+  const created = await f.call("/instruments", "POST", {
+    label: "Synthetic OCBC card",
+    provider: "ocbc",
+    last4: "1234",
+  });
+  assert.equal(created.status, 201);
+  const { id } = (await created.json()) as any;
+  const connection = await f.call("/tokens", "POST", {
+    label: "Synthetic OCBC Wallet",
+    source: "apple_pay",
+    instrumentId: id,
+  });
+  assert.equal(connection.status, 201);
+  const { ocbcMobile, ocbcUen, ocbcNets } =
+    await import("./fixtures/ocbc-email");
+  for (const [index, body] of [ocbcMobile, ocbcUen, ocbcNets].entries()) {
+    const payload = {
+      ...email(`gmail:ocbc-${index}`),
+      provider: "ocbc",
+      sender: "synthetic@ocbc.com",
+      body,
+    };
+    const response = await f.intake(payload, gmailToken);
+    assert.equal(response.status, 201);
+    assert.equal(((await response.json()) as any).outcome, "parsed");
+    assert.equal(
+      ((await (await f.intake(payload, gmailToken)).json()) as any).duplicate,
+      true,
+    );
+  }
+  const data = (await (await f.call("/tracker")).json()) as any;
+  assert.equal(data.transactions.length, 3);
+  assert.ok(
+    data.transactions.every(
+      (t: any) => t.provider === "ocbc" && t.instrumentId === id,
+    ),
+  );
+  assert.equal(data.evidence.length, 0);
+});
+
+test("OCBC migration preserves existing aliases, connections and coverage references", async () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(
+    await readFile(
+      new URL("../migrations/0001_mvp.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.exec(`INSERT INTO users VALUES('me','Synthetic user');
+    INSERT INTO instruments VALUES('card','me','Synthetic DBS','dbs','1234');
+    INSERT INTO tokens VALUES('token','me','synthetic-hash','apple_pay','Wallet','card','2026-11-24',NULL,NULL,NULL);
+    INSERT INTO coverage_evidence VALUES('evidence','me','card','apple_pay_tap','apple_pay','ios26_device','Synthetic test only','2026-11-24','','2026-11-24');`);
+  const before = ["users", "instruments", "tokens", "coverage_evidence"].map(
+    (table) => db.prepare(`SELECT * FROM ${table}`).all(),
+  );
+  db.exec("BEGIN");
+  db.exec(
+    await readFile(
+      new URL("../migrations/0006_ocbc_instruments.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.exec("COMMIT");
+  assert.deepEqual(
+    ["users", "instruments", "tokens", "coverage_evidence"].map((table) =>
+      db.prepare(`SELECT * FROM ${table}`).all(),
+    ),
+    before,
+  );
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  db.exec(
+    "INSERT INTO instruments VALUES('ocbc','me','Synthetic OCBC','ocbc','5678')",
+  );
+  assert.throws(() =>
+    db.exec(
+      "INSERT INTO instruments VALUES('bad','me','Unsupported','other',NULL)",
+    ),
+  );
+  assert.throws(() => db.exec("DELETE FROM instruments WHERE id='card'"));
+  db.close();
 });

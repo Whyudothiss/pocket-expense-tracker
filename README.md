@@ -7,7 +7,7 @@ React · TypeScript · Cloudflare Workers · D1 · WebAuthn
 ## Features
 
 - Apple Pay contactless intake through an authenticated Shortcuts endpoint.
-- Conservative DBS/POSB alert parsing for purchases, NETS, PayNow, PayLah and incoming/outgoing transfers where alerts are available.
+- Conservative DBS/POSB/OCBC alert parsing for purchases, NETS, PayNow, PayLah and incoming/outgoing transfers where alerts are available.
 - A Gmail Apps Script adapter with minute-based polling, sender authentication checks, retry identifiers and overlapping scan checkpoints.
 - Invite-only passkeys, separate private accounts and revocable intake credentials.
 - A dashboard, daily transactions, categories, monthly budgets and editable records.

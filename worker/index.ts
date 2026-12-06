@@ -123,13 +123,13 @@ async function handle(request: Request, env: Env): Promise<Response> {
       typeof input.label !== "string" ||
       !input.label.trim() ||
       input.label.length > 80 ||
-      !["dbs", "posb"].includes(String(input.provider)) ||
+      !["dbs", "posb", "ocbc"].includes(String(input.provider)) ||
       (input.last4 &&
         (typeof input.last4 !== "string" || !/^\d{4}$/.test(input.last4)))
     )
       throw new HttpError(
         400,
-        "Use an account alias, DBS/POSB, and optional last four digits only.",
+        "Use an account alias, DBS/POSB/OCBC, and optional last four digits only.",
       );
     const id = crypto.randomUUID();
     await env.DB.prepare(

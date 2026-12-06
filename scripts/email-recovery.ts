@@ -79,7 +79,7 @@ export function planEmailRecovery(
       input.version !== 1 ||
       input.source !== e.source ||
       input.eventId !== e.external_id ||
-      !["dbs", "posb"].includes(input.provider) ||
+      !["dbs", "posb", "ocbc"].includes(input.provider) ||
       typeof input.subject !== "string" ||
       typeof input.body !== "string" ||
       !validTimestamp(input.emailReceivedAt) ||

@@ -8,7 +8,7 @@ try {
     );
   const sample = JSON.parse(await readFile(path, "utf8"));
   if (
-    !["dbs", "posb"].includes(sample.provider) ||
+    !["dbs", "posb", "ocbc"].includes(sample.provider) ||
     typeof sample.subject !== "string" ||
     typeof sample.body !== "string" ||
     !validTimestamp(sample.receivedAt)

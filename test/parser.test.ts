@@ -372,3 +372,93 @@ test("redacted evidence removes long account numbers, emails and URLs", () => {
 test("month grouping uses Singapore time at a UTC month boundary", () => {
   assert.equal(singaporeMonth("2026-10-31T16:05:00Z"), "2026-11");
 });
+
+test("OCBC PayNow mobile/UEN and NETS bodies parse without envelope headers", async () => {
+  const { ocbcMobile, ocbcUen, ocbcNets } =
+    await import("./fixtures/ocbc-email");
+  for (const [body, merchant, amountMinor, occurredAt, channel] of [
+    [ocbcMobile, "TEST PERSON", 2450, "2026-11-24T05:44:00.000Z", "paynow"],
+    [
+      ocbcUen,
+      "TEST SHOP (CENTRAL) PTE. LTD.",
+      720,
+      "2026-11-24T10:53:00.000Z",
+      "paynow",
+    ],
+    [ocbcNets, "TEST NOODLE SHOP", 1560, "2026-11-24T05:22:00.000Z", "nets"],
+  ] as const) {
+    const table = body.replace(
+      /^(Date|Time|Amount|From your account|To|Reference number|NETS merchant ID|NETS Stan ID) : (.*)$/gm,
+      "| $1 | : $2 |",
+    );
+    const html = body
+      .replace(
+        /^(Date|Time|Amount|From your account|To|Reference number|NETS merchant ID|NETS Stan ID) : (.*)$/gm,
+        "<tr><td>$1</td><td>: $2</td></tr>",
+      )
+      .replace(/\n/g, "<br>");
+    for (const variant of [
+      body,
+      table,
+      html,
+      `From: forwarded envelope\nTo: WRONG RECIPIENT\n${table}`.replace(
+        /^/gm,
+        "> ",
+      ),
+    ]) {
+      const result = parseEmail({
+        body: variant,
+        subject: "Fwd: Bank alert",
+        provider: "ocbc",
+        receivedAt: time,
+      });
+      assert.equal(result.outcome, "parsed", JSON.stringify(result));
+      if (result.outcome !== "parsed") continue;
+      assert.equal(result.transaction.provider, "ocbc");
+      assert.equal(result.transaction.merchant, merchant);
+      assert.equal(result.transaction.amountMinor, amountMinor);
+      assert.equal(result.transaction.occurredAt, occurredAt);
+      assert.equal(result.transaction.channel, channel);
+      assert.equal(
+        result.transaction.route,
+        channel === "paynow" ? "paynow_out" : "physical_card",
+      );
+      assert.equal(result.transaction.flow, "expense");
+      assert.equal(result.transaction.direction, "out");
+      assert.equal(result.transaction.currency, "SGD");
+      assert.equal(result.transaction.timeBasis, "payment");
+      assert.equal(result.transaction.timePrecision, "minute");
+      assert.equal(result.transaction.last4, "1234");
+      assert.equal(result.transaction.reference, "SYNTHETIC-REF-001");
+    }
+  }
+});
+
+test("OCBC incomplete, conflicting and unsuccessful alerts remain in review", async () => {
+  const { ocbcMobile, ocbcNets } = await import("./fixtures/ocbc-email");
+  for (const body of [
+    ocbcMobile.replace("has been made", "is pending approval"),
+    ocbcMobile.replace("has been made", "was unsuccessful"),
+    ocbcMobile.replace("24 Nov", "31 Nov"),
+    ocbcMobile.replace("13:44 PM", "18:44 AM"),
+    ocbcMobile.replace("13:44 PM", "24:44 PM"),
+    ocbcMobile.replace("13:44 PM", "13:60 PM"),
+    ocbcMobile.replace("SGT", "EST"),
+    ocbcMobile.replace("Date : 24 Nov 2026", ""),
+    ocbcMobile.replace(
+      "Amount : SGD 24.50",
+      "Amount : SGD 24.50\nAmount : USD 8.00",
+    ),
+    ocbcMobile.replace("From your account : OCBC FRANK Account (-991234)", ""),
+    ocbcNets.replace("To : TEST NOODLE SHOP", ""),
+  ])
+    assert.equal(
+      parseEmail({
+        body,
+        subject: "Bank alert",
+        provider: "ocbc",
+        receivedAt: time,
+      }).outcome,
+      "review",
+    );
+});
